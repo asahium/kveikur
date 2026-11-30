@@ -33,6 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.makeKeyAndOrderFront(nil)
         NSApp.mainMenu = buildMenu()
         NSApp.activate()
+        // Only views read the playback clock: no 10 Hz ticks while every window is hidden or covered.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeOcclusionStateNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.player.clockSuspended = !NSApp.occlusionState.contains(.visible) }
+        }
         if ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT"] == nil { model.updater.checkOnLaunch() }
     }
 

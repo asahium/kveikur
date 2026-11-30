@@ -873,14 +873,15 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         let roots = app.roots
         Task { [weak self] in
             guard let self else { return }
-            let folders = await Task.detached { library.allFolders() }.value
-            let all = Array(Set(folders + roots.map(\.path))).sorted()
-            let items = all.map { path -> PaletteItem in
-                let root = roots.first { path == $0.path || path.hasPrefix($0.path + "/") }
-                let rel = root.map { $0.lastPathComponent + path.dropFirst($0.path.count) } ?? path
-                return PaletteItem(title: (path as NSString).lastPathComponent, subtitle: rel, detail: "",
-                                   payload: .folder(URL(fileURLWithPath: path)), key: rel)
-            }
+            let items = await Task.detached(priority: .userInitiated) { () -> [PaletteItem] in
+                let all = Array(Set(library.allFolders() + roots.map(\.path))).sorted()
+                return all.map { path -> PaletteItem in
+                    let root = roots.first { path == $0.path || path.hasPrefix($0.path + "/") }
+                    let rel = root.map { $0.lastPathComponent + path.dropFirst($0.path.count) } ?? path
+                    return PaletteItem(title: (path as NSString).lastPathComponent, subtitle: rel, detail: "",
+                                       payload: .folder(URL(fileURLWithPath: path)), key: rel)
+                }
+            }.value
             palette.onSubmit = { [weak self] item, _ in
                 if case .folder(let u) = item.payload { self?.browser.navigate(to: .folder(u)) }
             }
@@ -892,16 +893,17 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         let library = app.library
         Task { [weak self] in
             guard let self else { return }
-            let rows = await Task.detached { library.searchRows() }.value
-            let items = rows.map { r -> PaletteItem in
-                let file = (r.path as NSString).lastPathComponent
-                let title = r.title ?? (file as NSString).deletingPathExtension
-                let sub = [r.artist, r.album].compactMap { $0 }.joined(separator: " — ")
-                let folder = ((r.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-                return PaletteItem(title: title, subtitle: sub.isEmpty ? folder : sub, detail: "",
-                                   payload: .track(URL(fileURLWithPath: r.path)),
-                                   key: "\(title) \(r.artist ?? "") \(r.album ?? "") \(folder)")
-            }
+            let items = await Task.detached(priority: .userInitiated) { () -> [PaletteItem] in
+                library.searchRows().map { r -> PaletteItem in
+                    let file = (r.path as NSString).lastPathComponent
+                    let title = r.title ?? (file as NSString).deletingPathExtension
+                    let sub = [r.artist, r.album].compactMap { $0 }.joined(separator: " — ")
+                    let folder = ((r.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+                    return PaletteItem(title: title, subtitle: sub.isEmpty ? folder : sub, detail: "",
+                                       payload: .track(URL(fileURLWithPath: r.path)),
+                                       key: "\(title) \(r.artist ?? "") \(r.album ?? "") \(folder)")
+                }
+            }.value
             palette.onSubmit = { [weak self] item, flags in
                 guard let self, case .track(let u) = item.payload else { return }
                 if flags.contains(.command) {

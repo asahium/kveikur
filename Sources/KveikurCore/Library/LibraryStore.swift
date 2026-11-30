@@ -47,7 +47,15 @@ public final class LibraryStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS folders_root ON folders(root);
             """)
         try createHistory()
-        dropDecomposedPaths()
+        migrate()
+    }
+
+    private func migrate() {
+        let version = (try? db.prepare("PRAGMA user_version")).flatMap { $0.step() ? $0.int(0) : nil } ?? 0
+        if version < 1 {
+            dropDecomposedPaths()
+            try? db.exec("PRAGMA user_version = 1")
+        }
     }
 
     private func dropDecomposedPaths() {
@@ -158,6 +166,42 @@ public final class LibraryStore: @unchecked Sendable {
                 try db.prepare("DELETE FROM folders WHERE root = ?").bind([root.pathKey]).run()
                 let s = try db.prepare("INSERT OR IGNORE INTO folders(path, root) VALUES(?, ?)")
                 for f in folders { s.bind([f.pathKey, root.pathKey]).run() }
+            }
+        }
+    }
+
+    /// Indexed folders at or below `dir`, as path keys.
+    func folders(under dir: String) -> Set<String> {
+        locked {
+            guard let s = try? db.prepare("SELECT path FROM folders WHERE path = ? OR (path >= ? AND path < ?)") else { return [] }
+            s.bind([dir.pathKey, dir.pathKey + "/", dir.pathKey + "0"])
+            var out = Set<String>()
+            while s.step() { if let p = s.string(0) { out.insert(p) } }
+            return out
+        }
+    }
+
+    /// Ancestors of removed folders are dropped too once no indexed track is left below them.
+    func updateFolders(root: String, removing stale: [String], adding folders: [String]) {
+        guard !stale.isEmpty || !folders.isEmpty else { return }
+        let rootKey = root.pathKey
+        let kept = Set(folders.map(\.pathKey))
+        locked {
+            try? db.transaction {
+                let d = try db.prepare("DELETE FROM folders WHERE path = ?")
+                for f in stale { d.bind([f.pathKey]).run() }
+                let s = try db.prepare("INSERT OR IGNORE INTO folders(path, root) VALUES(?, ?)")
+                for f in folders { s.bind([f.pathKey, rootKey]).run() }
+                let any = try db.prepare("SELECT 1 FROM tracks WHERE path >= ? AND path < ? LIMIT 1")
+                var checked = Set<String>()
+                for f in stale {
+                    var dir = (f.pathKey as NSString).deletingLastPathComponent
+                    while dir.utf8.count >= rootKey.utf8.count, !kept.contains(dir), checked.insert(dir).inserted {
+                        if any.bind([dir + "/", dir + "0"]).step() { break }
+                        d.bind([dir]).run()
+                        dir = (dir as NSString).deletingLastPathComponent
+                    }
+                }
             }
         }
     }

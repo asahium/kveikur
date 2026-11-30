@@ -73,17 +73,25 @@ final class AppModel: ObservableObject {
             self?.scanStatus = p.running ? "Indexing \(p.processed)/\(p.total)" : ""
         }
         scanner.onFinished = { [weak self] in self?.onLibraryIndexed?() }
-        watcher = FolderWatcher { [weak self] paths in
+        watcher = FolderWatcher { [weak self] paths, lost in
             guard let self else { return }
             self.onFilesChanged?(paths)
-            self.rescan()
+            self.rescan(changed: lost ? nil : paths)
         }
         watcher?.watch(roots.map(\.path))
         rescan()
     }
 
-    func rescan() {
-        scanner.scan(roots: roots)
+    /// `changed`: directories reported by FSEvents; nil rescans every root.
+    func rescan(changed: [String]? = nil) {
+        guard let changed else { return scanner.scan(roots: roots) }
+        var dirs: [(dir: String, root: String)] = []
+        for d in changed {
+            let dir = URL(fileURLWithPath: d).standardizedFileURL
+            guard let root = root(containing: dir) else { return scanner.scan(roots: roots) }
+            dirs.append((dir.path, root.path))
+        }
+        scanner.scan(directories: dirs)
     }
 
     func addRoot(_ url: URL) {

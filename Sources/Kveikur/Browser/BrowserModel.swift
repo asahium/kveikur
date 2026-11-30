@@ -100,6 +100,10 @@ final class BrowserModel {
     private var loadGeneration = 0
     private var previewGeneration = 0
     private var metaTasks: [Task<Void, Never>] = []
+    private var metaFlushScheduled = false
+    private var lastMetaFlush: ContinuousClock.Instant?
+    /// Indices into `entries` matching `filter`; a longer query only needs to look at these.
+    private var filteredIndices: [Int] = []
 
     var onChange: ((BrowserChange) -> Void)?
     var cursorEntry: Entry? { visible.indices.contains(cursor) ? visible[cursor] : nil }
@@ -404,22 +408,52 @@ final class BrowserModel {
         metaTasks = []
         let tracks = list.filter { $0.kind == .track && $0.url != nil }
         guard !tracks.isEmpty else { return }
+        let metadata = app.metadata
+        metaTasks.append(Task { [weak self] in
+            // Playlist entries carry no stamps; stat them off the main thread (they may sit on a slow disk).
+            let byFolder = await Task.detached(priority: .userInitiated) { Self.stampsByFolder(tracks) }.value
+            guard !Task.isCancelled, let self else { return }
+            for (folder, files) in byFolder {
+                self.metaTasks.append(metadata.load(folder: folder, files: files) { [weak self] _ in
+                    self?.metadataArrived()
+                })
+            }
+        })
+    }
+
+    nonisolated private static func stampsByFolder(_ tracks: [Entry]) -> [String: [FileStamp]] {
         var byFolder: [String: [FileStamp]] = [:]
         for t in tracks {
-            let u = t.url!
+            guard let u = t.url else { continue }
             var stamp = FileStamp(url: u, mtime: t.mtime, size: t.size)
             if t.playlistIndex != nil, let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) {
                 stamp = FileStamp(url: u, mtime: v.contentModificationDate?.timeIntervalSince1970 ?? 0, size: Int64(v.fileSize ?? 0))
             }
             byFolder[u.deletingLastPathComponent().path, default: []].append(stamp)
         }
-        for (folder, files) in byFolder {
-            metaTasks.append(app.metadata.load(folder: folder, files: files) { [weak self] _ in
-                guard let self else { return }
-                if !self.filter.isEmpty { self.recomputeVisible(keeping: self.cursorEntry?.id) }
-                self.onChange?(.current)
-            })
+        return byFolder
+    }
+
+    /// Batches from many folders (smart lists) arrive in bursts: redraw at most every 100 ms.
+    private func metadataArrived() {
+        guard !metaFlushScheduled else { return }
+        let interval = Duration.milliseconds(100)
+        if let last = lastMetaFlush, ContinuousClock.now - last < interval {
+            metaFlushScheduled = true
+            Task { [weak self] in
+                try? await Task.sleep(until: last + interval, clock: .continuous)
+                self?.flushMetadata()
+            }
+        } else {
+            flushMetadata()
         }
+    }
+
+    private func flushMetadata() {
+        metaFlushScheduled = false
+        lastMetaFlush = .now
+        if !filter.isEmpty { recomputeVisible(keeping: cursorEntry?.id) }
+        onChange?(.current)
     }
 
     func metadata(_ e: Entry) -> TrackMetadata? {
@@ -440,23 +474,29 @@ final class BrowserModel {
     // MARK: Filter and find
 
     func setFilter(_ q: String) {
+        let narrowing = !filter.isEmpty && q.hasPrefix(filter)
         filter = q
-        recomputeVisible(keeping: cursorEntry?.id)
+        recomputeVisible(keeping: cursorEntry?.id, narrowing: narrowing)
         onChange?(.all)
         updatePreview()
     }
 
-    private func recomputeVisible(keeping id: String?) {
+    /// `narrowing`: the query only grew, so whatever matches it also matched the previous one.
+    private func recomputeVisible(keeping id: String?, narrowing: Bool = false) {
         if filter.isEmpty {
             visible = entries
+            filteredIndices = []
         } else {
             let m = FuzzyMatcher(filter)
-            visible = entries
-                .compactMap { e -> (Entry, Int)? in
-                    m.score(FuzzyMatcher.prepare(displayName(e) + " " + e.name)).map { (e, $0) }
+            let candidates = narrowing ? filteredIndices : Array(entries.indices)
+            let scored = candidates
+                .compactMap { i -> (Int, Int)? in
+                    let e = entries[i]
+                    return m.score(FuzzyMatcher.prepare(displayName(e) + " " + e.name)).map { (i, $0) }
                 }
-                .sorted { $0.1 > $1.1 }
-                .map(\.0)
+                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+            filteredIndices = scored.map(\.0).sorted()
+            visible = scored.map { entries[$0.0] }
         }
         if let id, let i = visible.firstIndex(where: { $0.id == id }) {
             cursor = i

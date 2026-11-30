@@ -168,6 +168,7 @@ final class LibraryTests: XCTestCase {
         _ = try LibraryStore(url: url)
         let raw = try SQLiteDB(path: url.path)
         try raw.prepare("INSERT INTO tracks(path, folder, mtime, size) VALUES(?, '/Music/toe', 1, 1)").bind([nfd]).run()
+        try raw.exec("PRAGMA user_version = 0")
 
         let store = try LibraryStore(url: url)
         XCTAssertEqual(store.trackCount(), 0)
@@ -184,6 +185,71 @@ final class LibraryTests: XCTestCase {
         wait(for: [exp], timeout: 2)
         XCTAssertEqual(meta.cached(nfd)?.title, t.title)
         XCTAssertEqual(meta.cached(nfc)?.title, t.title)
+    }
+}
+
+final class ScannerTests: XCTestCase {
+    private func scan(_ scanner: LibraryScanner, _ start: (LibraryScanner) -> Void) async {
+        let done = expectation(description: "scan")
+        scanner.onFinished = { done.fulfill() }
+        start(scanner)
+        await fulfillment(of: [done], timeout: 20)
+    }
+
+    func testRescanKeepsUnchangedAndPartialScanFollowsChanges() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("scan-\(UUID())", isDirectory: true).standardizedFileURL
+        defer { try? fm.removeItem(at: root) }
+        func touch(_ rel: String) throws {
+            let u = root.appendingPathComponent(rel)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([0]).write(to: u)
+        }
+        let nfd = "Ö.mp3".decomposedStringWithCanonicalMapping
+        for f in ["A/01.mp3", "A/\(nfd)", "B/01.mp3"] { try touch(f) }
+        let store = try LibraryStore(url: fm.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        let scanner = LibraryScanner(store: store)
+
+        await scan(scanner) { $0.scan(roots: [root]) }
+        XCTAssertEqual(store.trackCount(), 3)
+
+        // An unchanged file is not read again, whichever normalization its name is in.
+        let decomposed = root.appendingPathComponent("A/\(nfd)").path
+        var m = try XCTUnwrap(store.track(path: decomposed))
+        m.title = "Kept"
+        store.upsert([m])
+        await scan(scanner) { $0.scan(roots: [root]) }
+        XCTAssertEqual(store.track(path: decomposed)?.title, "Kept")
+
+        try fm.removeItem(at: root.appendingPathComponent("B"))
+        try touch("C/01.mp3")
+        await scan(scanner) { $0.scan(directories: [(root.path, root.path)]) }
+        XCTAssertEqual(Set(store.stamps(underRoot: root.path).keys),
+                       Set(["A/01.mp3", "A/\(nfd)", "C/01.mp3"].map { root.appendingPathComponent($0).path.pathKey }))
+        XCTAssertEqual(store.allFolders(), [root.path, root.appendingPathComponent("A").path, root.appendingPathComponent("C").path].map(\.pathKey))
+        XCTAssertEqual(store.track(path: decomposed)?.title, "Kept")
+    }
+
+    func testPartialScanDropsEmptiedAncestors() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("scan-\(UUID())", isDirectory: true).standardizedFileURL
+        defer { try? fm.removeItem(at: root) }
+        for f in ["Rock/Band/Album/01.mp3", "Jazz/01.mp3"] {
+            let u = root.appendingPathComponent(f)
+            try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([0]).write(to: u)
+        }
+        let store = try LibraryStore(url: fm.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        let scanner = LibraryScanner(store: store)
+        await scan(scanner) { $0.scan(roots: [root]) }
+        XCTAssertEqual(store.allFolders().count, 5)
+
+        // FSEvents reports the parent of a deleted folder.
+        try fm.removeItem(at: root.appendingPathComponent("Rock/Band/Album"))
+        let band = root.appendingPathComponent("Rock/Band").path
+        await scan(scanner) { $0.scan(directories: [(band, root.path)]) }
+        XCTAssertEqual(store.allFolders(), [root.path, root.appendingPathComponent("Jazz").path].map(\.pathKey))
+        XCTAssertEqual(store.trackCount(), 1)
     }
 }
 

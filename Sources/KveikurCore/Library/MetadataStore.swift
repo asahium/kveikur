@@ -43,7 +43,7 @@ public final class MetadataStore: @unchecked Sendable {
             var missing: [URL] = []
             for f in files {
                 if let m = cached(f.url.path), m.mtime == f.mtime, m.size == f.size { continue }
-                if let m = indexed[f.url.path], m.mtime == f.mtime, m.size == f.size {
+                if let m = indexed[f.url.path.pathKey], m.mtime == f.mtime, m.size == f.size {
                     remember(m)
                     ready.append(m)
                 } else {
@@ -55,19 +55,32 @@ public final class MetadataStore: @unchecked Sendable {
                 await MainActor.run { update(r) }
             }
             var fresh: [TrackMetadata] = []
-            for u in missing {
-                if Task.isCancelled { break }
-                guard let m = await MetadataReader.read(u) else { continue }
-                remember(m)
-                fresh.append(m)
-                if fresh.count % 24 == 0 {
-                    let r = Array(fresh.suffix(24))
-                    await MainActor.run { update(r) }
+            var sent = 0
+            await withTaskGroup(of: TrackMetadata?.self) { group in
+                var iterator = missing.makeIterator()
+                for _ in 0..<4 {
+                    guard let u = iterator.next() else { break }
+                    group.addTask { await MetadataReader.read(u) }
+                }
+                for await result in group {
+                    if Task.isCancelled { group.cancelAll(); break }
+                    if let m = result {
+                        remember(m)
+                        fresh.append(m)
+                    }
+                    if fresh.count - sent >= 24 {
+                        let r = Array(fresh[sent...])
+                        sent = fresh.count
+                        await MainActor.run { update(r) }
+                    }
+                    if let u = iterator.next() { group.addTask { await MetadataReader.read(u) } }
                 }
             }
             library.upsert(fresh)
-            let tail = Array(fresh.suffix(fresh.count % 24))
-            if !tail.isEmpty { await MainActor.run { update(tail) } }
+            if sent < fresh.count {
+                let tail = Array(fresh[sent...])
+                await MainActor.run { update(tail) }
+            }
         }
     }
 
