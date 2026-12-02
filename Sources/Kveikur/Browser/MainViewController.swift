@@ -400,6 +400,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         if let data = try? JSONEncoder().encode(app.player.snapshot()) {
             UserDefaults.standard.set(data, forKey: "playerState")
         }
+        app.publishHandoff()
+        updateStatus()
     }
 
     private func restorePlayer() {
@@ -549,6 +551,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         if browser.loading { parts.append("loading…") }
         let n = browser.visible.count
         parts.append(n == 0 ? "0/0" : "\(browser.cursor + 1)/\(n)")
+        if let offer = app.handoffOffer { parts.append("continue \(offer.deviceName)") }
+        if !app.handoffStatus.isEmpty { parts.append(app.handoffStatus) }
         statusLabel.stringValue = parts.joined(separator: "   ")
     }
 
@@ -668,6 +672,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
         case .showQueue: openQueue()
+        case .handOff: app.handOff()
+        case .continueHere: app.continueHere()
         case .addToPlaylist: openPlaylistPicker()
         case .newPlaylist: promptNewPlaylist(with: browser.targets())
         case .removeFromPlaylist: removeFromPlaylist()

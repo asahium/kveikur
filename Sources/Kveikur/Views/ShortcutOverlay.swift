@@ -119,7 +119,8 @@ struct ShortcutPanel: View {
         ],
         [
             section("Playback", [.play, .playAll, .enqueue, .playNext, .playPause, .nextTrack, .prevTrack,
-                                 .seekForward, .seekBackward, .volumeUp, .volumeDown, .toggleShuffle, .cycleRepeat, .showQueue]),
+                                 .seekForward, .seekBackward, .volumeUp, .volumeDown, .toggleShuffle, .cycleRepeat, .showQueue,
+                                 .handOff, .continueHere]),
             section("Selection", [.toggleMark, .toggleVisual, .extendDown, .extendUp, .clearMarks, .selectAll]),
             section("Sound", [.equalizer, .toggleEQ, .cycleReplayGain]),
         ],

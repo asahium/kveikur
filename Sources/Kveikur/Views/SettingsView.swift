@@ -58,6 +58,21 @@ struct SettingsView: View {
             }
             ScrobbleSettings(s: app.scrobbler)
             UpdateSettings(u: app.updater)
+            Section {
+                if let folder = app.handoffFolder {
+                    Text(folder.path).lineLimit(1).truncationMode(.middle)
+                    Button("Turn Off") { app.setHandoffFolder(nil) }
+                } else {
+                    Button("Choose Shared Folder…") { app.chooseFolder(title: "Playback handoff folder") { app.setHandoffFolder($0) } }
+                }
+                if !app.handoffStatus.isEmpty {
+                    Text(app.handoffStatus).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Playback Handoff")
+            } footer: {
+                Text("A folder both devices can see, such as one in iCloud Drive. Each device writes only its own file. Playback stays local if the folder is unavailable.")
+            }
             Section("Playlists") {
                 HStack {
                     Text(app.playlistsFolder.path).lineLimit(1).truncationMode(.middle)

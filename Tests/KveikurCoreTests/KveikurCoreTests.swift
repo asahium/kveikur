@@ -1108,3 +1108,55 @@ final class WordSyncTests: XCTestCase {
         XCTAssertFalse(LRCParser.serialize(l, words: false).contains("<"))
     }
 }
+
+final class PlaybackHandoffTests: XCTestCase {
+    func testPlayingPositionAdvancesAndPausedPositionStays() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let tracks = [
+            HandoffTrack(path: "/a.flac", artist: "A", title: "One", duration: 30),
+            HandoffTrack(path: "/b.flac", artist: "A", title: "Two", duration: 40),
+        ]
+        let playing = PlaybackOffer(deviceID: "mac", deviceName: "Mac", generation: 1, writtenAt: start,
+                                    playing: true, index: 0, time: 20, tracks: tracks)
+        XCTAssertEqual(PlaybackHandoff.resumePoint(playing, now: start.addingTimeInterval(5))?.time ?? 0, 25, accuracy: 0.001)
+        let next = PlaybackHandoff.resumePoint(playing, now: start.addingTimeInterval(12))
+        XCTAssertEqual(next?.index, 1)
+        XCTAssertEqual(next?.time ?? 0, 2, accuracy: 0.001)
+        var paused = playing
+        paused.playing = false
+        XCTAssertEqual(PlaybackHandoff.resumePoint(paused, now: start.addingTimeInterval(12))?.time ?? 0, 20, accuracy: 0.001)
+    }
+
+    func testResolveUsesRelativePathThenTagsAndRefusesAMissingCurrentTrack() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Album"), withIntermediateDirectories: true)
+        let local = root.appendingPathComponent("Album/one.flac")
+        FileManager.default.createFile(atPath: local.path, contents: Data("x".utf8))
+        let roots = [HandoffRoot(name: "Music", url: root)]
+        let track = HandoffTrack(path: "/Volumes/Mac/Music/Album/one.flac", relativePath: "Album/one.flac",
+                                 rootName: "Music", artist: "Artist", album: "Album", title: "One", duration: 10)
+        XCTAssertEqual(PlaybackHandoff.resolve(track, roots: roots, lookup: { _, _, _ in nil }), local)
+
+        let byTag = HandoffTrack(path: "/missing.flac", artist: "Artist", album: "Album", title: "One")
+        XCTAssertEqual(PlaybackHandoff.resolve(byTag, roots: [], lookup: { _, _, _ in local }), local)
+
+        let offer = PlaybackOffer(deviceID: "phone", deviceName: "Phone", generation: 1, writtenAt: Date(),
+                                  playing: false, index: 0, time: 3, tracks: [HandoffTrack(path: "/nope.flac", title: "Gone")])
+        XCTAssertNil(PlaybackHandoff.resolveQueue(offer, now: Date(), roots: roots, lookup: { _, _, _ in nil }))
+    }
+
+    func testClaimHidesAnOfferWithoutOverwritingTheOtherDevice() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let mac = PlaybackHandoffStore(folder: folder, deviceID: "mac", sharedFolder: folder)
+        let phone = PlaybackHandoffStore(folder: folder, deviceID: "phone", sharedFolder: folder)
+        let offer = try mac.publish(name: "Mac", playing: true, index: 0, time: 4,
+                                    tracks: [HandoffTrack(path: "/a.flac", title: "A", duration: 20)],
+                                    at: Date())
+        XCTAssertEqual(phone.incoming()?.deviceID, "mac")
+        try phone.claim(offer)
+        XCTAssertNil(phone.incoming())
+        XCTAssertTrue(mac.wasClaimed())
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        XCTAssertEqual(names, ["claim-phone.json", "device-mac.json"])
+    }
+}

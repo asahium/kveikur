@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject var model: MobileModel
     @EnvironmentObject var player: PlayerController
     @Environment(\.dismiss) private var dismiss
+    @State private var choosingHandoff = false
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,22 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Nord.raised)
 
+                Section {
+                    if let folder = model.handoffFolder {
+                        LabeledContent("Folder", value: folder.lastPathComponent)
+                        Button("Turn Off", role: .destructive) { model.setHandoffFolder(nil) }
+                    } else {
+                        Button("Choose Shared Folder…") { choosingHandoff = true }
+                    }
+                    Button("Hand Off") { model.handOff() }
+                        .disabled(player.queue.isEmpty)
+                } header: {
+                    Text("Playback Handoff")
+                } footer: {
+                    Text(model.handoffStatus.isEmpty ? "Continue a queue from your Mac through a shared folder. Playback stays on this iPhone if the track is not here." : model.handoffStatus)
+                }
+                .listRowBackground(Nord.raised)
+
                 Section("Lyrics") {
                     Toggle("Search online automatically", isOn: $model.lyricsAutoFetch)
                     Toggle("Also ask NetEase Cloud Music", isOn: $model.lyricsNetEase)
@@ -56,6 +73,9 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .fileImporter(isPresented: $choosingHandoff, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result { model.setHandoffFolder(url) }
+            }
         }
     }
 }

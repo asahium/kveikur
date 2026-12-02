@@ -150,12 +150,12 @@ public final class PlayerController: ObservableObject, PlaybackEngineDelegate {
 
     // MARK: Queue
 
-    public func play(_ urls: [URL], startAt start: Int = 0) {
+    public func play(_ urls: [URL], startAt start: Int = 0, at time: TimeInterval = 0) {
         guard !urls.isEmpty else { return }
         queue = urls
         index = min(max(start, 0), urls.count - 1)
         rebuildOrder()
-        startCurrent(at: 0)
+        startCurrent(at: max(0, time))
     }
 
     public func enqueue(_ urls: [URL]) {

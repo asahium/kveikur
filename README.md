@@ -14,6 +14,7 @@ What it does:
 - **Missing albums.** Lists each artist's studio albums from MusicBrainz that aren't in your folders.
 - **History.** Plays are stored locally. You get statistics, Most/Recently Played playlists, and scrobbling to Last.fm and ListenBrainz.
 - **Restores state.** On launch the folder, cursor, queue and position come back.
+- **Playback handoff.** The Mac and iPhone can continue the same queue and position through a shared folder. Each device writes only its own file, and playback does not start if the track is not on the receiving device.
 
 Hold `⌘` for a moment to see every shortcut.
 

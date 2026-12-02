@@ -15,7 +15,7 @@ struct KveikurApp: App {
                 .tint(Nord.accent)
         }
         .onChange(of: phase) { _, p in
-            if p != .active { model.save() }
+            if p == .active { model.publishHandoff() } else { model.save() }
             model.player.clockSuspended = p == .background
         }
     }
@@ -34,6 +34,17 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             library
+            if let offer = model.handoffOffer {
+                Button {
+                    model.continueHere()
+                } label: {
+                    Text("Continue from \(offer.deviceName)")
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .background(Nord.accent.opacity(0.18))
+            }
             MiniPlayer { showPlayer = true }
         }
         .background(Nord.bar.ignoresSafeArea(edges: .bottom))

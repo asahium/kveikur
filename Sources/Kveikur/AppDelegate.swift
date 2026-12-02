@@ -225,6 +225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         add(playback, "Volume Down", .volumeDown)
         playback.addItem(.separator())
         add(playback, "Show Queue", .showQueue)
+        add(playback, "Hand Off", .handOff)
+        add(playback, "Continue Here", .continueHere)
         add(playback, "Toggle Shuffle", .toggleShuffle)
         add(playback, "Cycle Repeat", .cycleRepeat)
         playback.addItem(.separator())
