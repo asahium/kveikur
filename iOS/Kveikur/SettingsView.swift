@@ -40,18 +40,18 @@ struct SettingsView: View {
                 .listRowBackground(Nord.raised)
 
                 Section {
-                    if let folder = model.handoffFolder {
+                    if let folder = model.handoff.folder {
                         LabeledContent("Folder", value: folder.lastPathComponent)
-                        Button("Turn Off", role: .destructive) { model.setHandoffFolder(nil) }
+                        Button("Turn Off", role: .destructive) { model.handoff.setFolder(nil) }
                     } else {
                         Button("Choose Shared Folder…") { choosingHandoff = true }
                     }
-                    Button("Hand Off") { model.handOff() }
+                    Button("Hand Off") { model.handoff.handOff() }
                         .disabled(player.queue.isEmpty)
                 } header: {
                     Text("Playback Handoff")
                 } footer: {
-                    Text(model.handoffStatus.isEmpty ? "Continue a queue from your Mac through a shared folder. Playback stays on this iPhone if the track is not here." : model.handoffStatus)
+                    Text(model.handoff.status.isEmpty ? "Continue a queue from your Mac through a shared folder. Playback stays on this iPhone if the track is not here." : model.handoff.status)
                 }
                 .listRowBackground(Nord.raised)
 
@@ -74,7 +74,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .fileImporter(isPresented: $choosingHandoff, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { model.setHandoffFolder(url) }
+                if case .success(let url) = result { model.handoff.setFolder(url) }
             }
         }
     }

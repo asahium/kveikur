@@ -59,14 +59,14 @@ struct SettingsView: View {
             ScrobbleSettings(s: app.scrobbler)
             UpdateSettings(u: app.updater)
             Section {
-                if let folder = app.handoffFolder {
+                if let folder = app.handoff.folder {
                     Text(folder.path).lineLimit(1).truncationMode(.middle)
-                    Button("Turn Off") { app.setHandoffFolder(nil) }
+                    Button("Turn Off") { app.handoff.setFolder(nil) }
                 } else {
-                    Button("Choose Shared Folder…") { app.chooseFolder(title: "Playback handoff folder") { app.setHandoffFolder($0) } }
+                    Button("Choose Shared Folder…") { app.chooseFolder(title: "Playback handoff folder") { app.handoff.setFolder($0) } }
                 }
-                if !app.handoffStatus.isEmpty {
-                    Text(app.handoffStatus).font(.caption).foregroundStyle(.secondary)
+                if !app.handoff.status.isEmpty {
+                    Text(app.handoff.status).font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
                 Text("Playback Handoff")

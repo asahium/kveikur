@@ -1147,16 +1147,57 @@ final class PlaybackHandoffTests: XCTestCase {
 
     func testClaimHidesAnOfferWithoutOverwritingTheOtherDevice() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let mac = PlaybackHandoffStore(folder: folder, deviceID: "mac", sharedFolder: folder)
-        let phone = PlaybackHandoffStore(folder: folder, deviceID: "phone", sharedFolder: folder)
-        let offer = try mac.publish(name: "Mac", playing: true, index: 0, time: 4,
-                                    tracks: [HandoffTrack(path: "/a.flac", title: "A", duration: 20)],
-                                    at: Date())
+        let mac = PlaybackHandoffStore(deviceID: "mac", folder: folder)
+        let phone = PlaybackHandoffStore(deviceID: "phone", folder: folder)
+        let offer = try XCTUnwrap(mac.publish(name: "Mac", playing: true, index: 0, time: 4,
+                                              tracks: [HandoffTrack(path: "/a.flac", title: "A", duration: 200)]))
         XCTAssertEqual(phone.incoming()?.deviceID, "mac")
-        try phone.claim(offer)
+        try phone.claim(offer, name: "Phone")
         XCTAssertNil(phone.incoming())
-        XCTAssertTrue(mac.wasClaimed())
+        XCTAssertEqual(mac.claimOfMine()?.byName, "Phone")
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         XCTAssertEqual(names, ["claim-phone.json", "device-mac.json"])
+
+        // Playing on after the claim publishes a new generation, which the old claim does not cover.
+        try mac.publish(name: "Mac", playing: true, index: 0, time: 4, tracks: offer.tracks, force: true)
+        XCTAssertNil(mac.claimOfMine())
+    }
+
+    func testOnlyClaimsAfterPlaybackStartedPauseThisDevice() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let claim = HandoffClaim(by: "phone", byName: "Phone", sourceDeviceID: "mac", generation: 3, at: start)
+        XCTAssertTrue(HandoffController.shouldYield(to: claim, playingSince: start.addingTimeInterval(-60)))
+        XCTAssertFalse(HandoffController.shouldYield(to: claim, playingSince: start.addingTimeInterval(60)))
+    }
+
+    func testPredictedSnapshotsAreNotWritten() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let mac = PlaybackHandoffStore(deviceID: "mac", folder: folder)
+        let tracks = [HandoffTrack(path: "/a.flac", duration: 100), HandoffTrack(path: "/b.flac", duration: 100)]
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let first = try XCTUnwrap(mac.publish(name: "Mac", playing: true, index: 0, time: 10, tracks: tracks, at: t0))
+        // Plain playback, including into the next track, is what the receiver predicts.
+        XCTAssertEqual(try mac.publish(name: "Mac", playing: true, index: 0, time: 25, tracks: tracks, at: t0 + 15)?.generation, first.generation)
+        XCTAssertEqual(try mac.publish(name: "Mac", playing: true, index: 1, time: 5, tracks: tracks, at: t0 + 95)?.generation, first.generation)
+        // A seek, a pause or a new queue is written.
+        let seek = try XCTUnwrap(mac.publish(name: "Mac", playing: true, index: 1, time: 60, tracks: tracks, at: t0 + 100))
+        XCTAssertEqual(seek.generation, first.generation + 1)
+        let paused = try XCTUnwrap(mac.publish(name: "Mac", playing: false, index: 1, time: 61, tracks: tracks, at: t0 + 101))
+        XCTAssertEqual(paused.generation, seek.generation + 1)
+        XCTAssertEqual(try mac.publish(name: "Mac", playing: false, index: 1, time: 61, tracks: tracks, at: t0 + 500)?.generation, paused.generation)
+        // A restart picks up the generation from disk.
+        XCTAssertEqual(PlaybackHandoffStore(deviceID: "mac", folder: folder).claimOfMine(), nil)
+        let again = try XCTUnwrap(PlaybackHandoffStore(deviceID: "mac", folder: folder)
+            .publish(name: "Mac", playing: false, index: 0, time: 0, tracks: tracks, at: t0 + 600))
+        XCTAssertEqual(again.generation, paused.generation + 1)
+    }
+
+    func testTagLookupPrefersTheSameAlbum() {
+        let rows = [SearchRow(path: "/live.flac", title: "Song", artist: "Band", album: "Live"),
+                    SearchRow(path: "/studio.flac", title: "Song", artist: "Band", album: "Studio")]
+        let lookup = PlaybackHandoff.tagLookup(rows)
+        XCTAssertEqual(lookup("band", "STUDIO", "song")?.path, "/studio.flac")
+        XCTAssertEqual(lookup("Band", "Other", "Song")?.path, "/live.flac")
+        XCTAssertNil(lookup("Band", nil, "Missing"))
     }
 }

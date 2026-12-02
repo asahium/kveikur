@@ -1,3 +1,4 @@
+import Combine
 import KveikurCore
 import SwiftUI
 import UIKit
@@ -30,9 +31,6 @@ final class MobileModel: ObservableObject {
     let scrobbler: ScrobbleController
 
     @Published private(set) var roots: [LibraryRoot] = []
-    @Published private(set) var handoffFolder: URL?
-    @Published private(set) var handoffOffer: PlaybackOffer?
-    @Published private(set) var handoffStatus = ""
     @Published var lyricsAutoFetch: Bool { didSet { defaults.set(lyricsAutoFetch, forKey: "lyricsAutoFetch") } }
     @Published var lyricsNetEase: Bool { didSet { defaults.set(lyricsNetEase, forKey: "lyricsNetEase") } }
     @Published var message: String?
@@ -40,10 +38,8 @@ final class MobileModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private var accessing: [URL] = []
     private var lastSaved: Data?
-    private let handoff: PlaybackHandoffStore
-    private let deviceName: String
-    private var handoffAccess: URL?
-    private var handoffYielded = false
+    private(set) var handoff: HandoffController!
+    private var bag: Set<AnyCancellable> = []
 
     init() {
         let store = (try? LibraryStore())
@@ -55,11 +51,6 @@ final class MobileModel: ObservableObject {
         lyricsAutoFetch = defaults.object(forKey: "lyricsAutoFetch") as? Bool ?? true
         lyricsNetEase = defaults.object(forKey: "lyricsNetEase") as? Bool ?? true
         scrobbler.openURL = { UIApplication.shared.open($0) }
-        let deviceID = defaults.string(forKey: "deviceID") ?? UUID().uuidString
-        defaults.set(deviceID, forKey: "deviceID")
-        deviceName = UIDevice.current.name
-        handoff = PlaybackHandoffStore(folder: Self.handoffFolder(), deviceID: deviceID)
-        restoreHandoffFolder()
         scrobbler.onListen = { m, at in Task.detached { store.recordPlay(m, at: at) } }
         scrobbler.onImport = { plays in await Task.detached { store.importPlays(plays) }.value }
         let info = Bundle.main.infoDictionary ?? [:]
@@ -67,6 +58,10 @@ final class MobileModel: ObservableObject {
                               session: info["KveikurLastFMSession"] as? String ?? "", user: info["KveikurLastFMUser"] as? String ?? "")
         loadRoots()
         restore()
+        handoff = HandoffController(player: player, metadata: metadata, deviceName: UIDevice.current.name,
+                                    roots: { [weak self] in self?.roots.map { HandoffRoot(name: $0.name, url: $0.url) } ?? [] },
+                                    rows: { store.searchRows() })
+        handoff.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         let saver = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.save() }
         }
@@ -185,101 +180,6 @@ final class MobileModel: ObservableObject {
     /// The app container moves between installs and updates, so Documents paths are saved relative to it.
     private static let documentsToken = "@documents"
 
-    func publishHandoff() {
-        if handoff.wasClaimed() {
-            handoffYielded = true
-            if player.isPlaying { player.playPause() }
-            handoffStatus = "Continued on another device"
-        } else if handoffYielded, player.isPlaying {
-            handoffYielded = false
-        }
-        guard !handoffYielded, !player.queue.isEmpty, let index = player.index else {
-            handoffOffer = handoff.incoming()
-            return
-        }
-        let tracks = player.queue.enumerated().map { i, url in
-            let meta = i == index ? player.current : metadata.cached(url.path)
-            let root = roots.first { url.path == $0.url.path || url.path.hasPrefix($0.url.path + "/") }
-            return HandoffTrack(path: url.path, relativePath: root.flatMap { PlaybackHandoff.relativePath(of: url, root: $0.url) },
-                                rootName: root?.name, artist: meta?.artist ?? meta?.albumArtist, album: meta?.album,
-                                title: meta?.title, duration: meta?.duration ?? (i == index ? player.clock.duration : 0))
-        }
-        try? handoff.publish(name: deviceName, playing: player.isPlaying, index: index, time: player.position, tracks: tracks)
-        handoffOffer = handoff.incoming()
-    }
-
-    func handOff() {
-        guard !player.queue.isEmpty else { handoffStatus = "Nothing to hand off"; return }
-        publishHandoff()
-        handoffYielded = true
-        if player.isPlaying { player.playPause() }
-        handoffStatus = "Handed off"
-    }
-
-    func continueHere() {
-        guard let offer = handoff.incoming() else { handoffStatus = "Nothing to continue"; return }
-        let libraryRoots = roots.map { HandoffRoot(name: $0.name, url: $0.url) }
-        let rows = library.searchRows()
-        guard let resolved = PlaybackHandoff.resolveQueue(offer, now: Date(), roots: libraryRoots, lookup: { artist, album, title in
-            Self.match(rows, artist: artist, album: album, title: title)
-        }) else {
-            handoffStatus = "That track is not on this iPhone"
-            return
-        }
-        try? handoff.claim(offer)
-        player.play(resolved.urls, startAt: resolved.index, at: resolved.time)
-        handoffOffer = nil
-        handoffStatus = "Continued from \(offer.deviceName)"
-    }
-
-    func setHandoffFolder(_ url: URL?) {
-        handoffAccess?.stopAccessingSecurityScopedResource()
-        handoffAccess = nil
-        guard let url else {
-            handoffFolder = nil
-            defaults.removeObject(forKey: "handoffBookmark")
-            handoff.setSharedFolder(nil)
-            handoffStatus = ""
-            return
-        }
-        guard url.startAccessingSecurityScopedResource() else { handoffStatus = "No access to that folder"; return }
-        handoffAccess = url
-        if let data = try? url.bookmarkData() { defaults.set(data, forKey: "handoffBookmark") }
-        handoffFolder = url
-        handoff.setSharedFolder(url)
-        handoffStatus = ""
-        publishHandoff()
-    }
-
-    private func restoreHandoffFolder() {
-        guard let data = defaults.data(forKey: "handoffBookmark") else { return }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return }
-        if url.startAccessingSecurityScopedResource() { handoffAccess = url }
-        if stale, let fresh = try? url.bookmarkData() { defaults.set(fresh, forKey: "handoffBookmark") }
-        handoffFolder = url
-        handoff.setSharedFolder(url)
-    }
-
-    private static func handoffFolder() -> URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Kveikur/handoff", isDirectory: true)
-    }
-
-    private static func match(_ rows: [SearchRow], artist: String, album: String?, title: String) -> URL? {
-        func key(_ value: String) -> String {
-            value.trimmingCharacters(in: .whitespacesAndNewlines)
-                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-                .lowercased()
-        }
-        let artistKey = key(artist)
-        let titleKey = key(title)
-        let albumKey = album.map(key)
-        return rows.first {
-            key($0.artist ?? "") == artistKey && key($0.title ?? "") == titleKey && (albumKey == nil || key($0.album ?? "") == albumKey)
-        }.map { URL(fileURLWithPath: $0.path) }
-    }
-
     func save() {
         var s = player.snapshot()
         let docs = Self.documents.standardizedFileURL.path
@@ -288,7 +188,7 @@ final class MobileModel: ObservableObject {
             defaults.set(data, forKey: "playerState")
             lastSaved = data
         }
-        publishHandoff()
+        handoff.sync()
     }
 
     private func restore() {

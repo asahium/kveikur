@@ -23,12 +23,14 @@ public struct HandoffTrack: Codable, Equatable, Sendable {
 
 public struct HandoffClaim: Codable, Equatable, Sendable {
     public var by: String
+    public var byName: String
     public var sourceDeviceID: String
     public var generation: Int
     public var at: Date
 
-    public init(by: String, sourceDeviceID: String, generation: Int, at: Date) {
+    public init(by: String, byName: String, sourceDeviceID: String, generation: Int, at: Date) {
         self.by = by
+        self.byName = byName
         self.sourceDeviceID = sourceDeviceID
         self.generation = generation
         self.at = at
@@ -56,6 +58,13 @@ public struct PlaybackOffer: Codable, Equatable, Sendable {
         self.index = index
         self.time = time
         self.tracks = tracks
+    }
+
+    /// `later` says nothing this offer doesn't: same queue and state, and the position it predicts.
+    public func predicts(_ later: PlaybackOffer) -> Bool {
+        guard deviceName == later.deviceName, playing == later.playing, tracks == later.tracks,
+              let expected = PlaybackHandoff.resumePoint(self, now: later.writtenAt) else { return false }
+        return expected.index == later.index && abs(expected.time - later.time) < 2
     }
 }
 
@@ -101,8 +110,8 @@ public enum PlaybackHandoff {
         let direct = URL(fileURLWithPath: track.path)
         if CueTrackRef.exists(direct) { return direct }
         if let relative = track.relativePath, !relative.isEmpty {
-            let named = roots.filter { track.rootName == nil || $0.name == track.rootName }
-            for root in named + roots.filter({ root in !named.contains(root) }) {
+            let named = roots.filter { $0.name == track.rootName }
+            for root in named + roots.filter({ !named.contains($0) }) {
                 let url = root.url.appendingPathComponent(relative)
                 if CueTrackRef.exists(url) { return url }
             }
@@ -130,89 +139,122 @@ public enum PlaybackHandoff {
     public static func relativePath(of url: URL, root: URL) -> String? {
         let path = url.standardizedFileURL.path
         let base = root.standardizedFileURL.path
-        guard path == base || path.hasPrefix(base + "/") else { return nil }
+        guard path.hasPrefix(base + "/") else { return nil }
         return String(path.dropFirst(base.count + 1))
     }
-}
 
-public final class PlaybackHandoffStore: @unchecked Sendable {
-    public let folder: URL
-    public let deviceID: String
-    private let lock = NSLock()
-    private var sharedFolder: URL?
-    private var generation: Int
-
-    public init(folder: URL, deviceID: String, sharedFolder: URL? = nil) {
-        self.folder = folder
-        self.deviceID = deviceID
-        self.sharedFolder = sharedFolder
-        generation = Self.read(Self.deviceFile(deviceID), in: [folder, sharedFolder].compactMap { $0 })?.generation ?? 0
-    }
-
-    public func setSharedFolder(_ url: URL?) {
-        lock.lock()
-        sharedFolder = url?.standardizedFileURL == folder.standardizedFileURL ? nil : url?.standardizedFileURL
-        lock.unlock()
-    }
-
-    public func publish(_ offer: PlaybackOffer) throws {
-        try locked {
-            guard offer.deviceID == deviceID else { return }
-            if taken(offer.deviceID, generation: offer.generation) { return }
-            generation = max(generation, offer.generation)
-            try write(offer, name: Self.deviceFile(deviceID))
+    /// Artist + album + title, falling back to artist + title; the index is built once per lookup.
+    public static func tagLookup(_ rows: [SearchRow]) -> (String, String?, String) -> URL? {
+        var full: [String: String] = [:]
+        var loose: [String: String] = [:]
+        for r in rows {
+            guard let artist = r.artist, let title = r.title else { continue }
+            let a = normalize(artist), t = normalize(title)
+            full["\(a)|\(normalize(r.album ?? ""))|\(t)"] = full["\(a)|\(normalize(r.album ?? ""))|\(t)"] ?? r.path
+            loose["\(a)|\(t)"] = loose["\(a)|\(t)"] ?? r.path
+        }
+        return { artist, album, title in
+            let a = normalize(artist), t = normalize(title)
+            let path = album.flatMap { full["\(a)|\(normalize($0))|\(t)"] } ?? loose["\(a)|\(t)"]
+            return path.map { URL(fileURLWithPath: $0) }
         }
     }
 
-    @discardableResult
-    public func publish(name: String, playing: Bool, index: Int, time: TimeInterval, tracks: [HandoffTrack], at: Date = Date()) throws -> PlaybackOffer {
-        let offer = PlaybackOffer(deviceID: deviceID, deviceName: name, generation: generation + 1, writtenAt: at,
-                                  playing: playing, index: index, time: time, tracks: tracks)
-        try publish(offer)
-        return offer
+    private static func normalize(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+}
+
+/// Offers and claims in the shared folder. Nothing is read or written until a folder is set; unchanged files
+/// are not decoded again, and a snapshot the last one predicts is not written at all.
+public final class PlaybackHandoffStore: @unchecked Sendable {
+    public let deviceID: String
+    private let lock = NSLock()
+    private var folder: URL?
+    private var lastPublished: PlaybackOffer?
+    private var cache: [String: (modified: Date, data: Data)] = [:]
+
+    public init(deviceID: String, folder: URL? = nil) {
+        self.deviceID = deviceID
+        setFolder(folder)
     }
 
-    public func claim(_ offer: PlaybackOffer, at: Date = Date()) throws {
-        let claim = HandoffClaim(by: deviceID, sourceDeviceID: offer.deviceID, generation: offer.generation, at: at)
-        try locked { try write(claim, name: Self.claimFile(deviceID)) }
-    }
-
-    /// Newest offer from another device that nobody has claimed.
-    public func incoming(now: Date = Date()) -> PlaybackOffer? {
+    public func setFolder(_ url: URL?) {
         locked {
-            let folders = readFolders()
-            let claims = Self.claims(in: folders)
-            return Self.offers(in: folders)
+            folder = url?.standardizedFileURL
+            cache = [:]
+            lastPublished = folder.flatMap { read(Self.deviceFile(deviceID), in: $0) }
+        }
+    }
+
+    /// Writes a new generation unless `force` is false and the last offer already predicts this one.
+    @discardableResult
+    public func publish(name: String, playing: Bool, index: Int, time: TimeInterval, tracks: [HandoffTrack],
+                        at: Date = Date(), force: Bool = false) throws -> PlaybackOffer? {
+        try locked {
+            guard let folder else { return nil }
+            var offer = PlaybackOffer(deviceID: deviceID, deviceName: name, generation: (lastPublished?.generation ?? 0) + 1,
+                                      writtenAt: at, playing: playing, index: index, time: time, tracks: tracks)
+            if !force, let last = lastPublished, last.predicts(offer) { return last }
+            offer.generation = max(offer.generation, (read(Self.deviceFile(deviceID), in: folder)?.generation ?? 0) + 1)
+            try SharedFolder.write(Self.encoder.encode(offer), to: folder.appendingPathComponent(Self.deviceFile(deviceID)))
+            lastPublished = offer
+            return offer
+        }
+    }
+
+    public func claim(_ offer: PlaybackOffer, name: String, at: Date = Date()) throws {
+        try locked {
+            guard let folder else { return }
+            let claim = HandoffClaim(by: deviceID, byName: name, sourceDeviceID: offer.deviceID, generation: offer.generation, at: at)
+            try SharedFolder.write(Self.encoder.encode(claim), to: folder.appendingPathComponent(Self.claimFile(deviceID)))
+        }
+    }
+
+    /// Newest unclaimed offer from another device that can still be resumed, playing or written after `after`.
+    public func incoming(now: Date = Date(), after: Date = .distantPast) -> PlaybackOffer? {
+        locked {
+            guard let folder else { return nil }
+            let names = SharedFolder.names(in: folder)
+            let claims = self.claims(names, in: folder)
+            return names.filter { $0.hasPrefix("device-") && $0.hasSuffix(".json") && $0 != Self.deviceFile(deviceID) }
+                .compactMap { read($0, in: folder) }
                 .filter { offer in
-                    offer.deviceID != deviceID && !claims.contains { $0.sourceDeviceID == offer.deviceID && $0.generation == offer.generation }
+                    !claims.contains { $0.sourceDeviceID == offer.deviceID && $0.generation == offer.generation }
+                        && now.timeIntervalSince(offer.writtenAt) < 86_400
+                        && (offer.playing || offer.writtenAt > after)
+                        && PlaybackHandoff.resumePoint(offer, now: now) != nil
                 }
-                .filter { now.timeIntervalSince($0.writtenAt) < 86_400 }
                 .max { $0.writtenAt < $1.writtenAt }
         }
     }
 
-    /// Another device claimed the snapshot we last published.
-    public func wasClaimed() -> Bool {
+    /// Another device's claim on the offer this device published last.
+    public func claimOfMine() -> HandoffClaim? {
         locked {
-            guard let mine = Self.read(Self.deviceFile(deviceID), in: readFolders()) else { return false }
-            return taken(mine.deviceID, generation: mine.generation)
+            guard let folder, let mine = lastPublished else { return nil }
+            return claims(SharedFolder.names(in: folder), in: folder)
+                .first { $0.by != deviceID && $0.sourceDeviceID == deviceID && $0.generation == mine.generation }
         }
     }
 
-    private func taken(_ source: String, generation: Int) -> Bool {
-        Self.claims(in: readFolders()).contains { $0.by != deviceID && $0.sourceDeviceID == source && $0.generation == generation }
+    private func claims(_ names: [String], in folder: URL) -> [HandoffClaim] {
+        names.filter { $0.hasPrefix("claim-") && $0.hasSuffix(".json") }
+            .compactMap { data($0, in: folder).flatMap { try? Self.decoder.decode(HandoffClaim.self, from: $0) } }
     }
 
-    private func readFolders() -> [URL] {
-        [sharedFolder, folder].compactMap { $0 }
+    private func read(_ name: String, in folder: URL) -> PlaybackOffer? {
+        data(name, in: folder).flatMap { try? Self.decoder.decode(PlaybackOffer.self, from: $0) }
     }
 
-    private func write<T: Encodable>(_ value: T, name: String) throws {
-        let data = try Self.encoder.encode(value)
-        for folder in [folder, sharedFolder].compactMap({ $0 }) {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: folder.appendingPathComponent(name), options: .atomic)
-        }
+    private func data(_ name: String, in folder: URL) -> Data? {
+        let url = folder.appendingPathComponent(name)
+        guard let modified = SharedFolder.modified(url) else { return SharedFolder.read(url) }
+        if let hit = cache[name], hit.modified == modified { return hit.data }
+        guard let data = SharedFolder.read(url) else { return nil }
+        cache[name] = (modified, data)
+        return data
     }
 
     private static func deviceFile(_ id: String) -> String { "device-\(safe(id)).json" }
@@ -223,45 +265,10 @@ public final class PlaybackHandoffStore: @unchecked Sendable {
         return id.unicodeScalars.map { allowed.contains($0) ? String($0) : "-" }.joined()
     }
 
-    private static func offers(in folders: [URL]) -> [PlaybackOffer] {
-        var byID: [String: PlaybackOffer] = [:]
-        for folder in folders {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in names where name.hasPrefix("device-") && name.hasSuffix(".json") {
-                guard let offer = read(name, in: [folder]) else { continue }
-                if let current = byID[offer.deviceID], current.generation >= offer.generation { continue }
-                byID[offer.deviceID] = offer
-            }
-        }
-        return Array(byID.values)
-    }
-
-    private static func claims(in folders: [URL]) -> [HandoffClaim] {
-        var byWriter: [String: HandoffClaim] = [:]
-        for folder in folders {
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in names where name.hasPrefix("claim-") && name.hasSuffix(".json") {
-                guard let claim = readClaim(name, in: folder) else { continue }
-                if let current = byWriter[claim.by], current.at >= claim.at { continue }
-                byWriter[claim.by] = claim
-            }
-        }
-        return Array(byWriter.values)
-    }
-
-    private static func read(_ name: String, in folders: [URL]) -> PlaybackOffer? {
-        for folder in folders {
-            if let data = try? Data(contentsOf: folder.appendingPathComponent(name)),
-               let offer = try? decoder.decode(PlaybackOffer.self, from: data) {
-                return offer
-            }
-        }
-        return nil
-    }
-
-    private static func readClaim(_ name: String, in folder: URL) -> HandoffClaim? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
-        return try? decoder.decode(HandoffClaim.self, from: data)
+    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
     }
 
     private static let encoder: JSONEncoder = {
@@ -276,12 +283,4 @@ public final class PlaybackHandoffStore: @unchecked Sendable {
         decoder.dateDecodingStrategy = .millisecondsSince1970
         return decoder
     }()
-}
-
-private extension PlaybackHandoffStore {
-    func locked<T>(_ body: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
-    }
 }

@@ -15,7 +15,7 @@ struct KveikurApp: App {
                 .tint(Nord.accent)
         }
         .onChange(of: phase) { _, p in
-            if p == .active { model.publishHandoff() } else { model.save() }
+            if p == .active { model.handoff.sync(lookForOffers: true) } else { model.save() }
             model.player.clockSuspended = p == .background
         }
     }
@@ -34,9 +34,9 @@ struct RootView: View {
     var body: some View {
         VStack(spacing: 0) {
             library
-            if let offer = model.handoffOffer {
+            if let offer = model.handoff.offer {
                 Button {
-                    model.continueHere()
+                    model.handoff.continueHere(missing: "That track is not on this iPhone")
                 } label: {
                     Text("Continue from \(offer.deviceName)")
                         .font(.footnote.weight(.semibold))

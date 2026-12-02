@@ -400,8 +400,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         if let data = try? JSONEncoder().encode(app.player.snapshot()) {
             UserDefaults.standard.set(data, forKey: "playerState")
         }
-        app.publishHandoff()
-        updateStatus()
+        app.handoff.sync(lookForOffers: NSApp.isActive)
     }
 
     private func restorePlayer() {
@@ -486,6 +485,10 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         app.onFilesChanged = { [weak self] paths in self?.browser.clearCache(paths: paths) }
         app.onLibraryIndexed = { [weak self] in self?.refreshAllRows() }
         app.$historyVersion.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.browser.historyChanged() } }.store(in: &bag)
+        app.handoff.$offer.combineLatest(app.handoff.$status).dropFirst()
+            .sink { [weak self] _, _ in DispatchQueue.main.async { self?.updateStatus() } }.store(in: &bag)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.app.handoff.sync(lookForOffers: true) }.store(in: &bag)
 
         restorePlayer()
         browser.start()
@@ -551,8 +554,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         if browser.loading { parts.append("loading…") }
         let n = browser.visible.count
         parts.append(n == 0 ? "0/0" : "\(browser.cursor + 1)/\(n)")
-        if let offer = app.handoffOffer { parts.append("continue \(offer.deviceName)") }
-        if !app.handoffStatus.isEmpty { parts.append(app.handoffStatus) }
+        if let offer = app.handoff.offer { parts.append("continue \(offer.deviceName)") }
+        if !app.handoff.status.isEmpty { parts.append(app.handoff.status) }
         statusLabel.stringValue = parts.joined(separator: "   ")
     }
 
@@ -672,8 +675,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
         case .showQueue: openQueue()
-        case .handOff: app.handOff()
-        case .continueHere: app.continueHere()
+        case .handOff: app.handoff.handOff()
+        case .continueHere: app.handoff.continueHere(missing: "That track is not in this library")
         case .addToPlaylist: openPlaylistPicker()
         case .newPlaylist: promptNewPlaylist(with: browser.targets())
         case .removeFromPlaylist: removeFromPlaylist()
