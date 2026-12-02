@@ -41,6 +41,8 @@ final class InspectorModel: ObservableObject {
     @Published private(set) var infoTags: [String: String] = [:]
     @Published private(set) var infoImage: NSImage?
     @Published private(set) var infoContainer = ""
+    @Published private(set) var liked = false
+    @Published private(set) var albumRating: Int?
 
     @Published private(set) var lyricsURL: URL?
     @Published private(set) var lyricsMeta: TrackMetadata?
@@ -62,6 +64,24 @@ final class InspectorModel: ObservableObject {
         app.player.$index.combineLatest(app.player.$queue)
             .sink { [weak self] _, _ in DispatchQueue.main.async { self?.updateLyricsTarget() } }
             .store(in: &bag)
+        app.sharedState.$version
+            .sink { [weak self] _ in DispatchQueue.main.async { self?.refreshUserState() } }
+            .store(in: &bag)
+    }
+
+    func toggleLike() {
+        guard let metadata = infoMeta else { return }
+        app.sharedState.toggleLike(metadata)
+    }
+
+    func setAlbumRating(_ rating: Int?) {
+        guard let metadata = infoMeta else { return }
+        app.sharedState.setAlbumRating(rating, for: metadata)
+    }
+
+    private func refreshUserState() {
+        liked = app.sharedState.isLiked(infoMeta)
+        albumRating = app.sharedState.albumRating(infoMeta)
     }
 
     func cycleTab(by d: Int) {
@@ -84,6 +104,8 @@ final class InspectorModel: ObservableObject {
         infoTags = [:]
         infoImage = nil
         infoContainer = ""
+        liked = false
+        albumRating = nil
         infoTask?.cancel()
         if app.player.currentURL == nil { updateLyricsTarget() }
         guard let u else { return }
@@ -97,6 +119,7 @@ final class InspectorModel: ObservableObject {
             let tags = await MetadataReader.allTags(u)
             guard u == infoURL else { return }
             infoTags = tags
+            refreshUserState()
             if let cg = await ArtworkCache.shared.image(forTrack: u), u == infoURL {
                 infoImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             }

@@ -5,7 +5,8 @@ struct SettingsView: View {
     @EnvironmentObject var model: MobileModel
     @EnvironmentObject var player: PlayerController
     @Environment(\.dismiss) private var dismiss
-    @State private var choosingHandoff = false
+    @State private var choosingFolder = false
+    @State private var folderTarget = FolderTarget.handoff
 
     var body: some View {
         NavigationStack {
@@ -44,7 +45,7 @@ struct SettingsView: View {
                         LabeledContent("Folder", value: folder.lastPathComponent)
                         Button("Turn Off", role: .destructive) { model.handoff.setFolder(nil) }
                     } else {
-                        Button("Choose Shared Folder…") { choosingHandoff = true }
+                        Button("Choose Shared Folder…") { folderTarget = .handoff; choosingFolder = true }
                     }
                     Button("Hand Off") { model.handoff.handOff() }
                         .disabled(player.queue.isEmpty)
@@ -52,6 +53,20 @@ struct SettingsView: View {
                     Text("Playback Handoff")
                 } footer: {
                     Text(model.handoff.status.isEmpty ? "Continue a queue from your Mac through a shared folder. Playback stays on this iPhone if the track is not here." : model.handoff.status)
+                }
+                .listRowBackground(Nord.raised)
+
+                Section {
+                    if let folder = model.sharedState.folder {
+                        LabeledContent("Folder", value: folder.lastPathComponent)
+                        Button("Turn Off Sync", role: .destructive) { model.sharedState.setFolder(nil) }
+                    } else {
+                        Button("Choose Shared Folder…") { folderTarget = .sharedState; choosingFolder = true }
+                    }
+                } header: {
+                    Text("Shared State")
+                } footer: {
+                    Text(model.sharedState.status.isEmpty ? "Likes, ratings and listening history sync through a folder available to your other devices." : model.sharedState.status)
                 }
                 .listRowBackground(Nord.raised)
 
@@ -73,8 +88,12 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .fileImporter(isPresented: $choosingHandoff, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { model.handoff.setFolder(url) }
+            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+                guard case .success(let url) = result else { return }
+                switch folderTarget {
+                case .handoff: model.handoff.setFolder(url)
+                case .sharedState: model.sharedState.setFolder(url)
+                }
             }
         }
     }
@@ -174,4 +193,8 @@ private struct MobileEqualizer: View {
     private func label(_ f: Float) -> String {
         f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz"
     }
+}
+
+private enum FolderTarget {
+    case handoff, sharedState
 }

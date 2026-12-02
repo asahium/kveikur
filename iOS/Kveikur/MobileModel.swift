@@ -27,6 +27,7 @@ final class MobileModel: ObservableObject {
     let library: LibraryStore
     let metadata: MetadataStore
     let player: PlayerController
+    let sharedState: SharedStateController
     let lyrics = LyricsService()
     let scrobbler: ScrobbleController
 
@@ -37,9 +38,9 @@ final class MobileModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var accessing: [URL] = []
+    private var bag: Set<AnyCancellable> = []
     private var lastSaved: Data?
     private(set) var handoff: HandoffController!
-    private var bag: Set<AnyCancellable> = []
 
     init() {
         let store = (try? LibraryStore())
@@ -51,8 +52,11 @@ final class MobileModel: ObservableObject {
         lyricsAutoFetch = defaults.object(forKey: "lyricsAutoFetch") as? Bool ?? true
         lyricsNetEase = defaults.object(forKey: "lyricsNetEase") as? Bool ?? true
         scrobbler.openURL = { UIApplication.shared.open($0) }
-        scrobbler.onListen = { m, at in Task.detached { store.recordPlay(m, at: at) } }
+        let shared = SharedStateController(library: store, playlists: nil)
+        sharedState = shared
+        scrobbler.onListen = { m, at, listened in shared.record(m, at: at, listened: listened) }
         scrobbler.onImport = { plays in await Task.detached { store.importPlays(plays) }.value }
+        shared.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         let info = Bundle.main.infoDictionary ?? [:]
         scrobbler.adoptLastFM(key: info["KveikurLastFMKey"] as? String ?? "", secret: info["KveikurLastFMSecret"] as? String ?? "",
                               session: info["KveikurLastFMSession"] as? String ?? "", user: info["KveikurLastFMUser"] as? String ?? "")
@@ -63,7 +67,10 @@ final class MobileModel: ObservableObject {
                                     rows: { store.searchRows() })
         handoff.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         let saver = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.save() }
+            MainActor.assumeIsolated {
+                self?.save()
+                self?.sharedState.refresh()
+            }
         }
         saver.tolerance = 5
     }

@@ -158,6 +158,26 @@ struct InfoTab: View {
                     .font(.system(size: 15, weight: .bold)).textSelection(.enabled)
                 if let a = model.infoMeta?.artist { Text(a).font(.system(size: 12)).foregroundStyle(.secondary) }
                 if let a = model.infoMeta?.album { Text(a).font(.system(size: 12)).foregroundStyle(.secondary) }
+                HStack(spacing: 10) {
+                    Button { model.toggleLike() } label: {
+                        Image(systemName: model.liked ? "heart.fill" : "heart")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(model.liked ? Theme.accent : .secondary)
+                    .disabled(model.infoMeta?.title == nil)
+                    Menu {
+                        Button("No rating") { model.setAlbumRating(nil) }
+                        ForEach((1...10).reversed(), id: \.self) { rating in
+                            Button("\(rating)") { model.setAlbumRating(rating) }
+                        }
+                    } label: {
+                        Text(model.albumRating.map { "Album \($0)/10" } ?? "Rate album")
+                            .font(.system(size: 11))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .disabled(model.infoMeta?.album == nil)
+                }
             }
         }
         .padding(14)

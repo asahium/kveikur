@@ -904,6 +904,198 @@ final class HistoryTests: XCTestCase {
     }
 }
 
+final class SharedUserStateTests: XCTestCase {
+    func testLikesRatingsAndPlaylistsMergeByTimestamp() throws {
+        let trackID = "sigur ros|takk|hoppipolla"
+        let albumID = "sigur ros|takk"
+        let first = Date(timeIntervalSince1970: 100)
+        let later = Date(timeIntervalSince1970: 200)
+        var mac = UserState()
+        mac.setLiked(true, trackID: trackID, updatedAt: first)
+        try mac.setAlbumRating(9, albumID: albumID, updatedAt: first)
+        mac.setPlaylist(SharedPlaylist(id: "mix", name: "Mix", trackIDs: [trackID], updatedAt: first))
+
+        var phone = UserState()
+        phone.setLiked(false, trackID: trackID, updatedAt: later)
+        try phone.setAlbumRating(nil, albumID: albumID, updatedAt: later)
+        phone.setPlaylist(SharedPlaylist(id: "mix", name: "Mix", trackIDs: [], updatedAt: later))
+        mac.merge(phone)
+
+        XCTAssertFalse(mac.isLiked(trackID: trackID))
+        XCTAssertNil(mac.albumRating(for: albumID))
+        XCTAssertEqual(mac.playlists["mix"]?.trackIDs, [])
+        XCTAssertThrowsError(try mac.setAlbumRating(11, albumID: albumID, updatedAt: later))
+    }
+
+    func testPlaybackEventsPersistAndDeduplicateAcrossDevices() throws {
+        let db = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite")
+        let store = try LibraryStore(url: db)
+        var track = TrackMetadata(path: "/M/a.flac", mtime: 1, size: 10)
+        track.artist = "Sigur Rós"
+        track.album = "Takk..."
+        track.title = "Hoppípolla"
+        track.duration = 268
+        store.upsert([track])
+        let trackID = TrackIdentity.trackID(artist: track.artist!, album: track.album, title: track.title!)
+        let event = PlaybackEvent(id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, trackID: trackID,
+                                  startedAt: Date(timeIntervalSince1970: 1_700_000_000), listenedDuration: 140, deviceID: "mac")
+
+        XCTAssertTrue(store.recordPlay(track, event: event))
+        XCTAssertFalse(store.recordPlay(track, event: event))
+        XCTAssertEqual(store.importPlaybackEvents([event]), 0)
+        XCTAssertEqual(store.playCount(track.path).plays, 1)
+
+        let remote = PlaybackEvent(trackID: trackID, startedAt: event.startedAt.addingTimeInterval(3600),
+                                   listenedDuration: 150, deviceID: "phone")
+        XCTAssertEqual(store.importPlaybackEvents([event, remote]), 1)
+        XCTAssertEqual(store.playCount(track.path).plays, 2)
+        // History counts the track's length, as it did before plays were shared.
+        XCTAssertEqual(store.stats(since: nil).seconds, 536)
+        XCTAssertEqual(store.importPlaybackEvents([event, remote]), 0)
+    }
+
+    func testPlayAlreadyImportedFromLastFMIsNotCountedTwice() throws {
+        let store = try LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        var track = TrackMetadata(path: "/M/a.flac", mtime: 1, size: 10)
+        track.artist = "Artist"; track.album = "Album"; track.title = "Song"; track.duration = 200
+        store.upsert([track])
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(store.importPlays([ImportedPlay(artist: "Artist", title: "Song", album: "Album", at: at)]), 1)
+        let event = PlaybackEvent(trackID: try XCTUnwrap(TrackIdentity.trackID(track)), startedAt: at.addingTimeInterval(-30),
+                                  listenedDuration: 100, deviceID: "phone")
+        XCTAssertEqual(store.importPlaybackEvents([event], excludingDevice: "mac"), 0)
+        XCTAssertEqual(store.playCount(track.path).plays, 1)
+        // Own events are recorded directly and never imported.
+        let own = PlaybackEvent(trackID: event.trackID, startedAt: at.addingTimeInterval(3600), listenedDuration: 100, deviceID: "mac")
+        XCTAssertEqual(store.importPlaybackEvents([own], excludingDevice: "mac"), 0)
+    }
+
+    func testStorePersistsAndMergesSharedChanges() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = UserStateStore(folder: folder, deviceID: "mac")
+        try local.setLiked(true, trackID: "artist|album|track", updatedAt: Date(timeIntervalSince1970: 10))
+        try local.setAlbumRating(8, albumID: "artist|album", updatedAt: Date(timeIntervalSince1970: 10))
+        try local.append(PlaybackEvent(trackID: "artist|album|track", startedAt: Date(timeIntervalSince1970: 20),
+                                       listenedDuration: 100, deviceID: "mac"))
+
+        let store = UserStateStore(folder: folder, deviceID: "mac")
+        XCTAssertTrue(store.snapshot().history.isEmpty, "nothing is read in init")
+        store.refresh()
+        let reloaded = store.snapshot()
+        XCTAssertTrue(reloaded.isLiked(trackID: "artist|album|track"))
+        XCTAssertEqual(reloaded.albumRating(for: "artist|album"), 8)
+        XCTAssertEqual(reloaded.history.count, 1)
+    }
+
+    func testSmartListsFilterUsingSharedState() throws {
+        let db = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite")
+        let library = try LibraryStore(url: db)
+        var liked = TrackMetadata(path: "/M/liked.flac", mtime: 1, size: 1)
+        liked.artist = "Artist"; liked.album = "Rated"; liked.title = "Loved"
+        var unrated = TrackMetadata(path: "/M/unrated.flac", mtime: 2, size: 1)
+        unrated.artist = "Artist"; unrated.album = "Unrated"; unrated.title = "Track"
+        library.upsert([liked, unrated])
+        var state = UserState()
+        state.setLiked(true, trackID: TrackIdentity.trackID(artist: "Artist", album: "Rated", title: "Loved"))
+        try state.setAlbumRating(8, albumID: TrackIdentity.albumID(artist: "Artist", album: "Rated"))
+
+        XCTAssertEqual(library.smartList(.liked, userState: state), [liked.path])
+        XCTAssertEqual(library.smartList(.highlyRated, userState: state), [liked.path])
+        XCTAssertEqual(library.smartList(.unrated, userState: state), [unrated.path])
+    }
+
+    func testDevicesShareStateWithoutWritingEachOthersHistory() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shared = tmp.appendingPathComponent("shared")
+        let mac = UserStateStore(folder: tmp.appendingPathComponent("mac"), deviceID: "mac", sharedFolder: shared)
+        let phone = UserStateStore(folder: tmp.appendingPathComponent("phone"), deviceID: "phone", sharedFolder: shared)
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        try mac.append(PlaybackEvent(trackID: "a||x", startedAt: at, listenedDuration: 100, deviceID: "mac"))
+        try phone.append(PlaybackEvent(trackID: "a||y", startedAt: at + 10, listenedDuration: 100, deviceID: "phone"))
+        try phone.setLiked(true, trackID: "a||y", updatedAt: at)
+
+        XCTAssertTrue(mac.refresh())
+        XCTAssertEqual(mac.snapshot().history.map(\.trackID), ["a||x", "a||y"])
+        XCTAssertTrue(mac.snapshot().isLiked(trackID: "a||y"))
+        XCTAssertFalse(mac.refresh(), "nothing changed: no work")
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: shared.path))
+        XCTAssertEqual(names, ["likes.json", "ratings.json", "playlists.json", "history-mac-2023.jsonl", "history-phone-2023.jsonl"])
+        let macHistory = try String(contentsOf: shared.appendingPathComponent("history-mac-2023.jsonl"), encoding: .utf8)
+        XCTAssertFalse(macHistory.contains("phone"))
+    }
+
+    func testMergingLongHistoriesIsLinear() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let events = (0..<20_000).map { PlaybackEvent(trackID: "t\($0)", startedAt: start + Double($0), listenedDuration: 60, deviceID: "phone") }
+        var state = UserState()
+        let t = Date()
+        XCTAssertEqual(state.appendAll(events.shuffled()), 20_000)
+        state.merge({ var other = UserState(); other.history = events; return other }())
+        XCTAssertEqual(state.history.count, 20_000)
+        XCTAssertEqual(state.history.first?.trackID, "t0")
+        XCTAssertLessThan(Date().timeIntervalSince(t), 2, "quadratic merge is back")
+    }
+
+    func testSharedPlaylistAppliesOnlyWhenEveryTrackResolves() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PlaylistStore(folder: tmp.appendingPathComponent("lists"))
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let mac = tmp.appendingPathComponent("mac.flac"), phone = tmp.appendingPathComponent("phone.flac")
+        for f in [mac, phone] { FileManager.default.createFile(atPath: f.path, contents: Data([0])) }
+        var tags = TrackMetadata(path: phone.path, mtime: 1, size: 1)
+        tags.artist = "Artist"; tags.album = "Album"; tags.title = "Song"; tags.duration = 200
+        let id = try XCTUnwrap(TrackIdentity.trackID(tags))
+
+        let created = try store.create(named: "Evening", with: [PlaylistEntry(url: mac)])
+        let shared = store.shared(store.revision(of: created, updatedAt: Date(timeIntervalSince1970: 10))) { _ in id }
+        XCTAssertEqual(shared.trackIDs, [id])
+        var remote = shared
+        remote.trackIDs.append("missing|album|track")
+        XCTAssertNil(store.apply(remote, resolving: { $0 == id ? tags : nil }))
+        XCTAssertEqual(store.entries(created).map(\.url), [mac])
+
+        XCTAssertNotNil(store.apply(shared, resolving: { $0 == id ? tags : nil }))
+        XCTAssertEqual(store.entries(created).map(\.url.path), [phone.path])
+        XCTAssertEqual(store.entries(created).first?.title, "Artist - Song")
+
+        // A playlist made on the other device is created here; a path that does not exist here is not written.
+        let new = SharedPlaylist(id: "night", name: "Night", trackIDs: [id], updatedAt: Date())
+        XCTAssertNotNil(store.apply(new, resolving: { $0 == id ? tags : nil }))
+        XCTAssertEqual(store.playlists().map { $0.deletingPathExtension().lastPathComponent }.sorted(), ["Evening", "Night"])
+        XCTAssertNil(store.apply(SharedPlaylist(id: "x", name: "X", trackIDs: ["path:/nowhere.flac"], updatedAt: Date()), resolving: { _ in nil }))
+    }
+
+    func testTrackIndexFindsTracksFiledUnderAnotherAlbum() throws {
+        let library = try LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        var m = TrackMetadata(path: "/M/song.flac", mtime: 1, size: 1)
+        m.artist = "Artist"; m.album = "Album (Deluxe)"; m.title = "Song"
+        library.upsert([m])
+        let index = library.trackIndex()
+        XCTAssertEqual(index.metadata(for: TrackIdentity.trackID(artist: "artist", album: "Album (Deluxe)", title: "SONG"))?.path, m.path)
+        XCTAssertEqual(index.metadata(for: TrackIdentity.trackID(artist: "Artist", album: "Album", title: "Song"))?.path, m.path)
+        XCTAssertEqual(index.metadata(for: TrackIdentity.trackID(artist: "Artist", album: nil, title: "Song"))?.path, m.path)
+        XCTAssertNil(index.metadata(for: TrackIdentity.trackID(artist: "Other", album: nil, title: "Song")))
+    }
+
+    @MainActor
+    func testUntaggedPlaysStayInLocalHistory() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let library = try LibraryStore(url: tmp.appendingPathComponent("lib.sqlite"))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "kveikur-test-\(UUID())"))
+        let controller = SharedStateController(library: library, playlists: nil, defaults: defaults,
+                                               folder: tmp.appendingPathComponent("state"))
+        let recorded = expectation(description: "recorded")
+        controller.onHistoryChanged = { recorded.fulfill() }
+        var untagged = TrackMetadata(path: "/M/rip.flac", mtime: 1, size: 1)
+        untagged.duration = 180
+        controller.record(untagged, at: Date(), listened: 90)
+        await fulfillment(of: [recorded], timeout: 5)
+        XCTAssertEqual(library.playCount(untagged.path).plays, 1)
+        XCTAssertTrue(controller.store.snapshot().history.isEmpty)
+    }
+}
+
 final class ReleaseCheckTests: XCTestCase {
     func testVersionsCompareNumerically() {
         XCTAssertTrue(ReleaseCheck.isNewer("0.10.0", than: "0.9.2"))

@@ -85,6 +85,7 @@ struct NowPlayingView: View {
 // MARK: Playing
 
 private struct PlayingTab: View {
+    @EnvironmentObject var model: MobileModel
     @EnvironmentObject var player: PlayerController
     @ObservedObject var clock: PlaybackClock
     @State private var scrub: Double?
@@ -153,6 +154,12 @@ private struct PlayingTab: View {
             .foregroundStyle(Nord.n6)
 
             HStack(spacing: 28) {
+                let liked = model.sharedState.isLiked(player.current)
+                Button { if let m = player.current { model.sharedState.toggleLike(m) } } label: {
+                    Image(systemName: liked ? "heart.fill" : "heart")
+                        .foregroundStyle(liked ? Nord.accent : Nord.secondary)
+                }
+                .disabled(player.current?.title == nil)
                 Button { player.shuffle.toggle() } label: {
                     Image(systemName: "shuffle").foregroundStyle(player.shuffle ? Nord.accent : Nord.secondary)
                 }
@@ -382,6 +389,7 @@ private struct QueueTab: View {
 // MARK: Info
 
 private struct InfoTab: View {
+    @EnvironmentObject var model: MobileModel
     @EnvironmentObject var player: PlayerController
 
     var body: some View {
@@ -393,6 +401,17 @@ private struct InfoTab: View {
                     row("Duration", Format.duration(m.duration))
                     row("Size", Format.bytes(m.size))
                     row("File", m.fileName)
+                }
+                Section("Library") {
+                    Button(model.sharedState.isLiked(m) ? "Unlike" : "Like") { model.sharedState.toggleLike(m) }
+                        .disabled(m.title == nil)
+                    Picker("Album rating", selection: Binding(get: { model.sharedState.albumRating(m) ?? 0 }, set: {
+                        model.sharedState.setAlbumRating($0 == 0 ? nil : $0, for: m)
+                    })) {
+                        Text("Unrated").tag(0)
+                        ForEach(1...10, id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .disabled(m.album == nil)
                 }
                 Section("Tags") {
                     row("Artist", m.artist ?? "–")

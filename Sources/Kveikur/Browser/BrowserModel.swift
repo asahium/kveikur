@@ -135,8 +135,9 @@ final class BrowserModel {
                 }
         case .smart(let k):
             let library = app.library
+            let userState = app.sharedState.store.snapshot()
             return await Task.detached {
-                library.smartList(k).enumerated().map { i, p in
+                library.smartList(k, userState: userState).enumerated().map { i, p in
                     let u = URL(fileURLWithPath: p)
                     return Entry(kind: .track, url: u, name: u.lastPathComponent, playlistIndex: i)
                 }
@@ -605,7 +606,8 @@ final class BrowserModel {
                 if let u = e.url { out += store.entries(u).map(\.url) }
             case .smart(let k):
                 let library = app.library
-                out += await Task.detached { library.smartList(k) }.value.map { URL(fileURLWithPath: $0) }
+                let userState = app.sharedState.store.snapshot()
+                out += await Task.detached { library.smartList(k, userState: userState) }.value.map { URL(fileURLWithPath: $0) }
             case .playlistsRoot:
                 break
             }
@@ -632,6 +634,17 @@ final class BrowserModel {
     func historyChanged() {
         for loc in cache.keys { if case .smart = loc { cache[loc] = nil } }
         if case .smart = location { reload() }
+    }
+
+    /// Likes, ratings or playlists changed: only the lists built from them are rebuilt.
+    func userStateChanged() {
+        let lists: [LibraryStore.SmartList] = [.liked, .highlyRated, .unrated]
+        for k in lists { cache[.smart(k)] = nil }
+        switch location {
+        case .smart(let k) where lists.contains(k): reload()
+        case .playlist, .playlists: reload()
+        default: break
+        }
     }
 
     func clearCache(paths: [String]) {

@@ -73,6 +73,19 @@ struct SettingsView: View {
             } footer: {
                 Text("A folder both devices can see, such as one in iCloud Drive. Each device writes only its own file. Playback stays local if the folder is unavailable.")
             }
+            Section("Shared State") {
+                HStack {
+                    Text(app.sharedState.folder?.path ?? "Not configured")
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Choose…") { app.chooseFolder(title: "Shared state folder") { app.sharedState.setFolder($0) } }
+                }
+                if app.sharedState.folder != nil {
+                    Button("Turn Off Sync", role: .destructive) { app.sharedState.setFolder(nil) }
+                }
+                Text(app.sharedState.status.isEmpty ? "Likes, ratings, playlists, and listening history sync through this folder. Choose a folder available to your other devices; playback remains local." : app.sharedState.status)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Playlists") {
                 HStack {
                     Text(app.playlistsFolder.path).lineLimit(1).truncationMode(.middle)

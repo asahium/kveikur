@@ -10,6 +10,7 @@ final class AppModel: ObservableObject {
     let scanner: LibraryScanner
     let player: PlayerController
     let playlists: PlaylistStore
+    let sharedState: SharedStateController
     let lyrics = LyricsService()
     let scrobbler: ScrobbleController
     let updater = Updater()
@@ -61,16 +62,17 @@ final class AppModel: ObservableObject {
         let pl = defaults.string(forKey: "playlistsFolder").map { URL(fileURLWithPath: $0) } ?? PlaylistStore.defaultFolder()
         playlistsFolder = pl
         playlists = PlaylistStore(folder: pl)
+        let shared = SharedStateController(library: store, playlists: playlists)
+        sharedState = shared
         lyrics.saveSidecar = saveLyricsSidecar
-        scrobbler.onListen = { [weak self] m, at in
-            store.recordPlay(m, at: at)
-            self?.historyVersion += 1
-        }
+        scrobbler.onListen = { m, at, listened in shared.record(m, at: at, listened: listened) }
         scrobbler.onImport = { [weak self] plays in
             let n = await Task.detached { store.importPlays(plays) }.value
             if n > 0 { self?.historyVersion += 1 }
             return n
         }
+        shared.onHistoryChanged = { [weak self] in self?.historyVersion += 1 }
+        shared.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
 
         scanner.onProgress = { [weak self] p in
             self?.scanStatus = p.running ? "Indexing \(p.processed)/\(p.total)" : ""

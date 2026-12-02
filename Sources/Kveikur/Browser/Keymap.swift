@@ -9,7 +9,7 @@ enum Command: String, CaseIterable {
     case play, playAll, enqueue, playNext, playPause, nextTrack, prevTrack
     case seekForward, seekBackward, volumeUp, volumeDown, toggleShuffle, cycleRepeat
     case cycleInspectorTab, prevInspectorTab, tabInfo, tabLyrics, tabQueue, tabAnalysis, tabOutput, pinNowPlaying, fetchLyrics, revealInFinder, copyPath, showQueue
-    case addToPlaylist, newPlaylist, removeFromPlaylist, moveEntryDown, moveEntryUp
+    case addToPlaylist, newPlaylist, removeFromPlaylist, moveEntryDown, moveEntryUp, likeTrack
     case rescan, togglePreview, addFolder, settings, escape
     case equalizer, toggleEQ, cycleReplayGain, karaoke, duplicates, statistics, missingAlbums, handOff, continueHere
 
@@ -88,6 +88,7 @@ enum Command: String, CaseIterable {
         case .missingAlbums: return "Studio albums missing from the library"
         case .handOff: return "Hand off playback"
         case .continueHere: return "Continue playback here"
+        case .likeTrack: return "Like / unlike track"
         }
     }
 }
@@ -112,7 +113,7 @@ enum Keymap {
         (">", .seekForward), (".", .seekForward), ("<", .seekBackward), (",", .seekBackward),
         ("+", .volumeUp), ("=", .volumeUp), ("-", .volumeDown), ("S", .toggleShuffle), ("r", .cycleRepeat),
         ("<Tab>", .cycleInspectorTab), ("<S-Tab>", .prevInspectorTab),
-        ("1", .tabInfo), ("2", .tabLyrics), ("3", .tabQueue), ("4", .tabAnalysis), ("5", .tabOutput), ("i", .pinNowPlaying), ("gl", .fetchLyrics),
+        ("1", .tabInfo), ("2", .tabLyrics), ("3", .tabQueue), ("4", .tabAnalysis), ("5", .tabOutput), ("i", .pinNowPlaying), ("gl", .fetchLyrics), ("gL", .likeTrack),
         ("o", .revealInFinder), ("y", .copyPath), ("t", .showQueue),
         ("ga", .addToPlaylist), ("gn", .newPlaylist), ("dd", .removeFromPlaylist), ("<Delete>", .removeFromPlaylist),
         ("R", .rescan), ("<D-0>", .togglePreview), ("<D-o>", .addFolder), ("<Esc>", .escape),

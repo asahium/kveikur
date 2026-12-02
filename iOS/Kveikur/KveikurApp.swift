@@ -15,7 +15,12 @@ struct KveikurApp: App {
                 .tint(Nord.accent)
         }
         .onChange(of: phase) { _, p in
-            if p == .active { model.handoff.sync(lookForOffers: true) } else { model.save() }
+            if p == .active {
+                model.handoff.sync(lookForOffers: true)
+                model.sharedState.refresh()
+            } else {
+                model.save()
+            }
             model.player.clockSuspended = p == .background
         }
     }

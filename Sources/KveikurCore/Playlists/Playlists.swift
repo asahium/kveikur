@@ -130,3 +130,58 @@ public final class PlaylistStore: @unchecked Sendable {
         try write(e, to: playlist)
     }
 }
+
+extension PlaylistStore {
+    public static func stableID(for playlist: URL) -> String {
+        TrackIdentity.normalize(playlist.deletingPathExtension().lastPathComponent)
+    }
+
+    public func revision(of playlist: URL, updatedAt: Date) -> PlaylistRevision {
+        PlaylistRevision(id: Self.stableID(for: playlist), name: playlist.deletingPathExtension().lastPathComponent,
+                         entries: entries(playlist), updatedAt: updatedAt)
+    }
+
+    /// `identify`: the track ID of an indexed file (tags, album included).
+    public func shared(_ revision: PlaylistRevision, identify: (URL) -> String? = { _ in nil }) -> SharedPlaylist {
+        SharedPlaylist(id: revision.id, name: revision.name,
+                       trackIDs: revision.entries.map { identify($0.url) ?? Self.identity($0) }, updatedAt: revision.updatedAt)
+    }
+
+    /// Without tags in the index: "Artist - Title" from the playlist line, else the path.
+    public static func identity(_ entry: PlaylistEntry) -> String {
+        if let parts = entry.title?.split(separator: " - ", maxSplits: 1).map(String.init),
+           let artist = parts.first, let title = parts.dropFirst().first, !artist.isEmpty, !title.isEmpty {
+            return TrackIdentity.trackID(artist: artist, album: nil, title: title)
+        }
+        return "path:" + entry.url.standardizedFileURL.path
+    }
+
+    /// Writes a shared revision, creating the playlist if needed, when every track resolves to a file here.
+    @discardableResult
+    public func apply(_ playlist: SharedPlaylist, resolving track: (String) -> TrackMetadata?) -> URL? {
+        let existing = playlists()
+        let url = existing.first { Self.stableID(for: $0) == playlist.id }
+            ?? existing.first { $0.deletingPathExtension().lastPathComponent == playlist.name }
+        var resolved: [PlaylistEntry] = []
+        for id in playlist.trackIDs {
+            if id.hasPrefix("path:") {
+                let file = URL(fileURLWithPath: String(id.dropFirst(5)))
+                guard CueTrackRef.exists(file) else { return nil }
+                resolved.append(PlaylistEntry(url: file))
+                continue
+            }
+            guard let m = track(id) else { return nil }
+            let file = URL(fileURLWithPath: m.path)
+            guard CueTrackRef.exists(file) else { return nil }
+            let title = [m.artist ?? m.albumArtist, m.title].compactMap { $0 }.joined(separator: " - ")
+            resolved.append(PlaylistEntry(url: file, title: title.isEmpty ? nil : title, duration: m.duration > 0 ? Int(m.duration) : nil))
+        }
+        guard let url else {
+            guard !playlist.trackIDs.isEmpty else { return nil }
+            return try? create(named: playlist.name, with: resolved)
+        }
+        guard resolved.map(\.url) != entries(url).map(\.url) else { return nil }
+        try? write(resolved, to: url)
+        return url
+    }
+}

@@ -95,6 +95,7 @@ final class ColumnController: NSObject, NSTableViewDataSource, NSTableViewDelega
         .playlist: "music.note.list", .playlistsRoot: "list.bullet.rectangle",
         .smart(.mostPlayed): "flame", .smart(.recentlyPlayed): "clock.arrow.circlepath",
         .smart(.recentlyAdded): "sparkles", .smart(.neverPlayed): "circle.dashed",
+        .smart(.liked): "heart.fill", .smart(.highlyRated): "star.fill", .smart(.unrated): "star",
     ]
 
     init(role: Role) {

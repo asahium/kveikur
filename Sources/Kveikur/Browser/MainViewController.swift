@@ -401,6 +401,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             UserDefaults.standard.set(data, forKey: "playerState")
         }
         app.handoff.sync(lookForOffers: NSApp.isActive)
+        app.sharedState.refresh()
     }
 
     private func restorePlayer() {
@@ -488,7 +489,11 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         app.handoff.$offer.combineLatest(app.handoff.$status).dropFirst()
             .sink { [weak self] _, _ in DispatchQueue.main.async { self?.updateStatus() } }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.app.handoff.sync(lookForOffers: true) }.store(in: &bag)
+            .sink { [weak self] _ in
+                self?.app.handoff.sync(lookForOffers: true)
+                self?.app.sharedState.refresh()
+            }.store(in: &bag)
+        app.sharedState.$version.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.browser.userStateChanged() } }.store(in: &bag)
 
         restorePlayer()
         browser.start()
@@ -678,6 +683,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         case .handOff: app.handoff.handOff()
         case .continueHere: app.handoff.continueHere(missing: "That track is not in this library")
         case .addToPlaylist: openPlaylistPicker()
+        case .likeTrack: toggleLike()
         case .newPlaylist: promptNewPlaylist(with: browser.targets())
         case .removeFromPlaylist: removeFromPlaylist()
         case .moveEntryDown: movePlaylistEntry(by: 1)
@@ -781,6 +787,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         let idx = IndexSet(browser.targets().compactMap(\.playlistIndex))
         guard !idx.isEmpty else { return }
         try? app.playlists.remove(at: idx, from: u)
+        app.sharedState.publishPlaylist(u)
         browser.clearMarks()
         browser.invalidate(.playlist(u))
     }
@@ -791,6 +798,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         let j = i + d
         guard j >= 0, j < browser.entries.count else { return }
         try? app.playlists.move(from: i, to: j, in: u)
+        app.sharedState.publishPlaylist(u)
         browser.navigate(to: .playlist(u), record: false, cursorOn: "\(j):\(e.url?.path ?? "")")
         browser.invalidate(.playlist(u))
     }
@@ -817,6 +825,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         menu.addItem(.separator())
         if browser.cursorEntry?.kind == .track {
             add("Show Lyrics", .fetchLyrics)
+            add("Like / Unlike", .likeTrack)
         }
         add("Reveal in Finder", .revealInFinder)
         add("Copy Path", .copyPath)
@@ -972,6 +981,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
                 Task {
                     let urls = await self.browser.tracks(for: targets)
                     try? self.app.playlists.append(self.playlistEntries(urls), to: u)
+                    self.app.sharedState.publishPlaylist(u)
                     self.browser.invalidate(.playlist(u))
                     self.browser.invalidate(.playlists)
                     self.browser.clearMarks()
@@ -988,12 +998,22 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             guard let self, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             Task {
                 let urls = await self.browser.tracks(for: targets)
-                _ = try? self.app.playlists.create(named: name, with: self.playlistEntries(urls))
+                if let playlist = try? self.app.playlists.create(named: name, with: self.playlistEntries(urls)) {
+                    self.app.sharedState.publishPlaylist(playlist)
+                }
                 self.browser.invalidate(.playlists)
                 self.browser.clearMarks()
             }
         }
         palette.open(.prompt(prompt: "New playlist name", initial: ""), in: view.window)
+    }
+
+    private func toggleLike() {
+        guard let url = browser.cursorEntry?.url ?? app.player.currentURL else { return }
+        Task {
+            guard let metadata = await app.metadata.metadata(for: url) else { return }
+            app.sharedState.toggleLike(metadata)
+        }
     }
 
     private func playlistEntries(_ urls: [URL]) -> [PlaylistEntry] {

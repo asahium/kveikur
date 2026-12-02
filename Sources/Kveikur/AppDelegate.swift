@@ -163,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         file.addItem(.separator())
         add(file, "New Playlist from Selection…", .newPlaylist)
         add(file, "Add to Playlist…", .addToPlaylist)
+        add(file, "Like / Unlike Track", .likeTrack)
         add(file, "Remove from Playlist", .removeFromPlaylist)
         file.addItem(.separator())
         add(file, "Reveal in Finder", .revealInFinder)

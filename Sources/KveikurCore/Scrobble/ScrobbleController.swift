@@ -7,7 +7,7 @@ public final class ScrobbleController: ObservableObject {
     /// Opens the Last.fm approval page; set by the app (NSWorkspace / UIApplication).
     public var openURL: (URL) -> Void = { _ in }
     /// A play crossed the scrobble threshold; fired even with no service connected (local history).
-    public var onListen: ((TrackMetadata, Date) -> Void)?
+    public var onListen: ((TrackMetadata, Date, TimeInterval) -> Void)?
     /// Stores plays pulled from Last.fm (scrobbles from other devices and the past); returns how many were new.
     public var onImport: (([ImportedPlay]) async -> Int)?
     @Published public private(set) var importing = false
@@ -168,7 +168,7 @@ public final class ScrobbleController: ObservableObject {
     }
 
     private func submit(_ t: ScrobbleTrack) {
-        if let m = trackMeta { onListen?(m, Date(timeIntervalSince1970: TimeInterval(t.timestamp))) }
+        if let m = trackMeta { onListen?(m, Date(timeIntervalSince1970: TimeInterval(t.timestamp)), counter.listened) }
         let ids = services.map(\.id)
         guard !ids.isEmpty else { return }
         Task {
