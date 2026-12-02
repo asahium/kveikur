@@ -493,6 +493,14 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
                 self?.app.handoff.sync(lookForOffers: true)
                 self?.app.sharedState.refresh()
             }.store(in: &bag)
+        // Benchmarks (Tools/kveikur-bench) drive the app with Command raw values; off unless asked for at launch.
+        if ProcessInfo.processInfo.environment["KVEIKUR_COMMANDS"] == "1" {
+            DistributedNotificationCenter.default().publisher(for: Notification.Name("dev.kveikur.command"))
+                .compactMap { ($0.object as? String).flatMap(Command.init(rawValue:)) }
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.perform($0) }
+                .store(in: &bag)
+        }
         app.sharedState.$version.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.browser.userStateChanged() } }.store(in: &bag)
 
         restorePlayer()

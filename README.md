@@ -18,6 +18,19 @@ What it does:
 
 Hold `⌘` for a moment to see every shortcut.
 
+## Resource use
+
+Measured with `Tools/kveikur-bench energy --auto` on a MacBook Pro (M1 Max, macOS 27.2) on 3 December 2026: 45 s per state, an 11.8k-track library, about 92 MB of memory.
+
+| State | CPU | Wake-ups/s | Energy |
+| --- | --- | --- | --- |
+| Paused | 0.05% | 1.2 | 0.02 mW |
+| Playing, window hidden | 1.7% | 3.2 | 1.7 mW |
+| Playing, window visible | 13.3% | 23.6 | 29 mW |
+| Paused, Sync on | 0.08% | 1.1 | 0.10 mW |
+
+Drawing the window, not decoding, is most of the cost of playback; cutting it is the first item in [ROADMAP.md](ROADMAP.md).
+
 ## Install
 
 ```sh

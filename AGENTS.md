@@ -30,8 +30,9 @@ Kveikur is a native macOS music player for music kept in folders (yazi-style col
 - **No secrets in the repo.** Last.fm key/secret/session, ListenBrainz and Genius tokens live only in UserDefaults (`dev.kveikur.player`). The iOS `Info.plist` holds `$(KVEIKUR_LASTFM_*)` placeholders that `make ios-device` fills from the Mac's defaults at build time.
 - **Don't write into the user's music folders** except through explicit features: tag editing, sidecar lyrics (`saveLyricsSidecar`), and `kveikur-lyrics`, which writes `<track>.lyricsfile.yaml` files marked `# kveikur-lyrics` and never overwrites files without that marker.
 - **Keep heavy dependencies out of the app.** ML, Python and big packages go into a tool under `Tools/` (e.g. Demucs + MMS alignment lives in `Tools/kveikur-lyrics/aligner`).
+- **No new periodic work without a measurement.** A new timer, polling loop or repeating background task needs before/after numbers from `Tools/kveikur-bench energy` (CPU, wake-ups, energy) in its commit message, and must stop when nothing needs it. Prefer events (FSEvents, Combine, app activation) and the existing 15 s save tick. Core changes on hot paths run `kveikur-bench core --check`.
 - When touching the user's preferences for testing, back them up first and restore afterwards:
-  `defaults export dev.kveikur.player /tmp/prefs-bak.plist` … `defaults import dev.kveikur.player /tmp/prefs-bak.plist`.
+  `defaults export dev.kveikur.player /tmp/prefs-bak.plist` … `defaults delete dev.kveikur.player; defaults import dev.kveikur.player /tmp/prefs-bak.plist` (import alone keeps keys the backup lacks).
 
 ## Conventions
 
@@ -53,6 +54,7 @@ All under `~/Library/Application Support/Kveikur/` unless noted.
 ## Debug hooks
 
 - macOS screenshots: `KVEIKUR_SNAPSHOT=1` with `KVEIKUR_SNAPSHOT_FILE`, `_WINDOW`, `_SIZE=WxH`, `_DELAY` (default 2 s), `_ACTIONS` (comma-separated `Command` raw values), `_STEP`, `_SHORTCUTS`. The capture goes through the window server, so the app must be visible.
+- macOS remote commands: launched with `KVEIKUR_COMMANDS=1` (`open -a Kveikur --env KVEIKUR_COMMANDS=1`), the app performs `Command` raw values posted as the object of the distributed notification `dev.kveikur.command`. `Tools/kveikur-bench` uses it to switch states for energy runs.
 - iOS simulator: `SIMCTL_CHILD_KVEIKUR_SHEET=playing|lyrics|queue|info|settings|stats`, `SIMCTL_CHILD_KVEIKUR_OPEN=<folder under Documents>`, `SIMCTL_CHILD_KVEIKUR_PLAY=1`.
 
 ## Tools/kveikur-lyrics

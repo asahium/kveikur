@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: ["Sources/**", "Tests/**", "iOS/**", "Package.swift", "scripts/**", ".github/workflows/**"]
+    paths: ["Sources/**", "Tests/**", "iOS/**", "Package.swift", "scripts/**", "Tools/kveikur-bench/**", ".github/workflows/**"]
   pull_request:
   workflow_dispatch:
 
@@ -24,6 +24,8 @@ jobs:
           swift --version
       - name: Test
         run: swift test
+      - name: Core benchmarks (budgets)
+        run: cd Tools/kveikur-bench && swift run -c release kveikur-bench core --check
       - name: Bundle macOS app
         run: ./scripts/bundle.sh release
       - name: Build iOS app (simulator, unsigned)

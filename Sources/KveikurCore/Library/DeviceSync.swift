@@ -30,7 +30,7 @@ public final class DeviceSync: ObservableObject {
     }
 
     /// iCloud Drive/Kveikur when iCloud Drive is on and reachable without asking (the Mac app is not sandboxed).
-    public static var defaultFolder: URL? {
+    nonisolated public static var defaultFolder: URL? {
         #if os(macOS)
         let drive = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)

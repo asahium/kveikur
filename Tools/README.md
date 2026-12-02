@@ -17,4 +17,5 @@ cd Tools/<name> && swift build -c release && .build/release/<name> --help
 
 | Tool | What it does |
 | --- | --- |
+| [kveikur-bench](kveikur-bench) | Core benchmarks with budgets, and CPU / wake-up / energy measurements of the running app. |
 | [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment). |
