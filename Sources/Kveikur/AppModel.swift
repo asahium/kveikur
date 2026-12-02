@@ -37,6 +37,7 @@ final class AppModel: ObservableObject {
     private let defaults = UserDefaults.standard
     private var watcher: FolderWatcher?
     private(set) var handoff: HandoffController!
+    private(set) var sync: DeviceSync!
     private var bag: Set<AnyCancellable> = []
 
     init() {
@@ -72,7 +73,6 @@ final class AppModel: ObservableObject {
             return n
         }
         shared.onHistoryChanged = { [weak self] in self?.historyVersion += 1 }
-        shared.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
 
         scanner.onProgress = { [weak self] p in
             self?.scanStatus = p.running ? "Indexing \(p.processed)/\(p.total)" : ""
@@ -89,7 +89,8 @@ final class AppModel: ObservableObject {
                                     deviceName: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac",
                                     roots: { [weak self] in self?.roots.map { HandoffRoot(name: $0.lastPathComponent, url: $0) } ?? [] },
                                     rows: { store.searchRows() })
-        handoff.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        sync = DeviceSync(handoff: handoff, sharedState: shared)
+        sync.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
     }
 
     /// `changed`: directories reported by FSEvents; nil rescans every root.

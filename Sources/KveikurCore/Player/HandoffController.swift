@@ -14,29 +14,23 @@ public final class HandoffController: ObservableObject {
     private let player: PlayerController
     private let metadata: MetadataStore
     private let deviceName: String
-    private let defaults: UserDefaults
     private let roots: () -> [HandoffRoot]
     private let rows: () -> [SearchRow]
-    private var access: URL?
     private var yielded = false
     private var playingSince: Date?
     private var lastLocalPlay = Date.distantPast
     private var bag: Set<AnyCancellable> = []
-
-    private static let bookmarkKey = "handoffBookmark"
 
     public init(player: PlayerController, metadata: MetadataStore, deviceName: String, defaults: UserDefaults = .standard,
                 roots: @escaping () -> [HandoffRoot], rows: @escaping () -> [SearchRow]) {
         self.player = player
         self.metadata = metadata
         self.deviceName = deviceName
-        self.defaults = defaults
         self.roots = roots
         self.rows = rows
         let deviceID = defaults.string(forKey: "deviceID") ?? UUID().uuidString
         defaults.set(deviceID, forKey: "deviceID")
         store = PlaybackHandoffStore(deviceID: deviceID)
-        restoreFolder()
         // Play, pause, skip and new queues are published right away; plain playback is predicted by the receiver.
         Publishers.Merge3(player.$isPlaying.map { _ in () }, player.$index.map { _ in () }, player.$queue.map { _ in () })
             .dropFirst(3)
@@ -70,7 +64,7 @@ public final class HandoffController: ObservableObject {
     }
 
     public func handOff() {
-        guard folder != nil else { status = "Choose a shared folder first"; return }
+        guard folder != nil else { status = "Turn on Sync in Settings first"; return }
         guard !player.queue.isEmpty else { status = "Nothing to hand off"; return }
         if player.isPlaying { player.playPause() }
         playingSince = nil
@@ -98,41 +92,12 @@ public final class HandoffController: ObservableObject {
         status = "Continued from \(offer.deviceName)"
     }
 
+    /// Set by `DeviceSync`; nil turns handoff off.
     public func setFolder(_ url: URL?) {
-        access?.stopAccessingSecurityScopedResource()
-        access = nil
+        folder = url
         status = ""
-        guard let url else {
-            folder = nil
-            offer = nil
-            defaults.removeObject(forKey: Self.bookmarkKey)
-            store.setFolder(nil)
-            return
-        }
-        guard url.startAccessingSecurityScopedResource() else { status = "No access to that folder"; return }
-        access = url
-        if let data = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            defaults.set(data, forKey: Self.bookmarkKey)
-        }
-        folder = url
         store.setFolder(url)
-        sync(lookForOffers: true)
-    }
-
-    private func restoreFolder() {
-        guard let data = defaults.data(forKey: Self.bookmarkKey) else { return }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: data, options: Self.resolveOptions, relativeTo: nil,
-                                 bookmarkDataIsStale: &stale) else {
-            status = "Choose the handoff folder again"
-            return
-        }
-        if url.startAccessingSecurityScopedResource() { access = url }
-        if stale, let fresh = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            defaults.set(fresh, forKey: Self.bookmarkKey)
-        }
-        folder = url
-        store.setFolder(url)
+        if url == nil { offer = nil } else { sync(lookForOffers: true) }
     }
 
     private func yield(to claim: HandoffClaim) {
@@ -155,12 +120,4 @@ public final class HandoffController: ObservableObject {
         try? store.publish(name: deviceName, playing: player.isPlaying, index: index, time: player.position,
                            tracks: tracks, at: now, force: force)
     }
-
-    #if os(macOS)
-    private static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
-    private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
-    #else
-    private static let bookmarkOptions: URL.BookmarkCreationOptions = []
-    private static let resolveOptions: URL.BookmarkResolutionOptions = []
-    #endif
 }

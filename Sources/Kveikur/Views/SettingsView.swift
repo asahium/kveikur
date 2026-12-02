@@ -59,32 +59,25 @@ struct SettingsView: View {
             ScrobbleSettings(s: app.scrobbler)
             UpdateSettings(u: app.updater)
             Section {
-                if let folder = app.handoff.folder {
-                    Text(folder.path).lineLimit(1).truncationMode(.middle)
-                    Button("Turn Off") { app.handoff.setFolder(nil) }
-                } else {
-                    Button("Choose Shared Folder…") { app.chooseFolder(title: "Playback handoff folder") { app.handoff.setFolder($0) } }
+                Toggle("Sync with other devices", isOn: Binding(get: { app.sync.enabled }, set: { on in
+                    if !on { app.sync.disable() } else if !app.sync.enable() {
+                        app.chooseFolder(title: "Sync folder") { app.sync.enable(folder: $0) }
+                    }
+                }))
+                if app.sync.enabled, let folder = app.sync.folder {
+                    HStack {
+                        Text(folder.path).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Choose…") { app.chooseFolder(title: "Sync folder") { app.sync.enable(folder: $0) } }
+                    }
                 }
-                if !app.handoff.status.isEmpty {
-                    Text(app.handoff.status).font(.caption).foregroundStyle(.secondary)
+                ForEach([app.sync.status, app.handoff.status].filter { !$0.isEmpty }, id: \.self) {
+                    Text($0).font(.caption).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Playback Handoff")
+                Text("Sync")
             } footer: {
-                Text("A folder both devices can see, such as one in iCloud Drive. Each device writes only its own file. Playback stays local if the folder is unavailable.")
-            }
-            Section("Shared State") {
-                HStack {
-                    Text(app.sharedState.folder?.path ?? "Not configured")
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Choose…") { app.chooseFolder(title: "Shared state folder") { app.sharedState.setFolder($0) } }
-                }
-                if app.sharedState.folder != nil {
-                    Button("Turn Off Sync", role: .destructive) { app.sharedState.setFolder(nil) }
-                }
-                Text(app.sharedState.status.isEmpty ? "Likes, ratings, playlists, and listening history sync through this folder. Choose a folder available to your other devices; playback remains local." : app.sharedState.status)
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Hands the queue between your Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Your music folders can differ: tracks are found by path, by the same path inside a library folder, then by tags.")
             }
             Section("Playlists") {
                 HStack {

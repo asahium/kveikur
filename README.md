@@ -13,9 +13,8 @@ What it does:
 - **Duplicates.** Finds the same album stored twice and marks the copy to keep.
 - **Missing albums.** Lists each artist's studio albums from MusicBrainz that aren't in your folders.
 - **History.** Plays are stored locally. You get statistics, Most/Recently Played playlists, and scrobbling to Last.fm and ListenBrainz.
-- **Shared state.** Likes, album ratings, playlists and listening history can sync through a folder you choose, including one in iCloud Drive. Playback stays local, and imported plays are not scrobbled again.
+- **Sync with other devices.** One switch in Settings hands the queue and position between the Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Music folders can differ between devices: tracks are found by path, by the same path inside a library folder, then by tags. Playback does not start if the track is not on the receiving device.
 - **Restores state.** On launch the folder, cursor, queue and position come back.
-- **Playback handoff.** The Mac and iPhone can continue the same queue and position through a shared folder. Each device writes only its own file, and playback does not start if the track is not on the receiving device.
 
 Hold `⌘` for a moment to see every shortcut.
 

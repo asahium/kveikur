@@ -41,6 +41,7 @@ final class MobileModel: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     private var lastSaved: Data?
     private(set) var handoff: HandoffController!
+    private(set) var sync: DeviceSync!
 
     init() {
         let store = (try? LibraryStore())
@@ -56,7 +57,6 @@ final class MobileModel: ObservableObject {
         sharedState = shared
         scrobbler.onListen = { m, at, listened in shared.record(m, at: at, listened: listened) }
         scrobbler.onImport = { plays in await Task.detached { store.importPlays(plays) }.value }
-        shared.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         let info = Bundle.main.infoDictionary ?? [:]
         scrobbler.adoptLastFM(key: info["KveikurLastFMKey"] as? String ?? "", secret: info["KveikurLastFMSecret"] as? String ?? "",
                               session: info["KveikurLastFMSession"] as? String ?? "", user: info["KveikurLastFMUser"] as? String ?? "")
@@ -65,7 +65,8 @@ final class MobileModel: ObservableObject {
         handoff = HandoffController(player: player, metadata: metadata, deviceName: UIDevice.current.name,
                                     roots: { [weak self] in self?.roots.map { HandoffRoot(name: $0.name, url: $0.url) } ?? [] },
                                     rows: { store.searchRows() })
-        handoff.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        sync = DeviceSync(handoff: handoff, sharedState: shared)
+        sync.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         let saver = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.save()

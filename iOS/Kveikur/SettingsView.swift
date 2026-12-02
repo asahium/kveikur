@@ -6,7 +6,6 @@ struct SettingsView: View {
     @EnvironmentObject var player: PlayerController
     @Environment(\.dismiss) private var dismiss
     @State private var choosingFolder = false
-    @State private var folderTarget = FolderTarget.handoff
 
     var body: some View {
         NavigationStack {
@@ -41,32 +40,22 @@ struct SettingsView: View {
                 .listRowBackground(Nord.raised)
 
                 Section {
-                    if let folder = model.handoff.folder {
-                        LabeledContent("Folder", value: folder.lastPathComponent)
-                        Button("Turn Off", role: .destructive) { model.handoff.setFolder(nil) }
-                    } else {
-                        Button("Choose Shared Folder…") { folderTarget = .handoff; choosingFolder = true }
-                    }
-                    Button("Hand Off") { model.handoff.handOff() }
-                        .disabled(player.queue.isEmpty)
-                } header: {
-                    Text("Playback Handoff")
-                } footer: {
-                    Text(model.handoff.status.isEmpty ? "Continue a queue from your Mac through a shared folder. Playback stays on this iPhone if the track is not here." : model.handoff.status)
-                }
-                .listRowBackground(Nord.raised)
-
-                Section {
-                    if let folder = model.sharedState.folder {
-                        LabeledContent("Folder", value: folder.lastPathComponent)
-                        Button("Turn Off Sync", role: .destructive) { model.sharedState.setFolder(nil) }
-                    } else {
-                        Button("Choose Shared Folder…") { folderTarget = .sharedState; choosingFolder = true }
+                    Toggle("Sync with other devices", isOn: Binding(get: { model.sync.enabled }, set: { on in
+                        if !on { model.sync.disable() } else if !model.sync.enable() { choosingFolder = true }
+                    }))
+                    if model.sync.enabled {
+                        if let folder = model.sync.folder {
+                            LabeledContent("Folder", value: folder.lastPathComponent)
+                        }
+                        Button("Choose Another Folder…") { choosingFolder = true }
+                        Button("Hand Off to Mac") { model.handoff.handOff() }
+                            .disabled(player.queue.isEmpty)
                     }
                 } header: {
-                    Text("Shared State")
+                    Text("Sync")
                 } footer: {
-                    Text(model.sharedState.status.isEmpty ? "Likes, ratings and listening history sync through a folder available to your other devices." : model.sharedState.status)
+                    let status = [model.sync.status, model.handoff.status].filter { !$0.isEmpty }.joined(separator: "\n")
+                    Text(status.isEmpty ? "Hands the queue between this iPhone and your Mac and shares likes, ratings and listening history. Pick the Kveikur folder your Mac created in iCloud Drive. Your music can live in different folders: tracks are found by path, by the same path inside a library folder, then by tags." : status)
                 }
                 .listRowBackground(Nord.raised)
 
@@ -89,11 +78,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
-                guard case .success(let url) = result else { return }
-                switch folderTarget {
-                case .handoff: model.handoff.setFolder(url)
-                case .sharedState: model.sharedState.setFolder(url)
-                }
+                if case .success(let url) = result { model.sync.enable(folder: url) }
             }
         }
     }
@@ -193,8 +178,4 @@ private struct MobileEqualizer: View {
     private func label(_ f: Float) -> String {
         f >= 1000 ? "\(Int(f / 1000)) kHz" : "\(Int(f)) Hz"
     }
-}
-
-private enum FolderTarget {
-    case handoff, sharedState
 }

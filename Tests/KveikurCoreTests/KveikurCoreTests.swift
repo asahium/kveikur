@@ -1393,3 +1393,33 @@ final class PlaybackHandoffTests: XCTestCase {
         XCTAssertNil(lookup("Band", nil, "Missing"))
     }
 }
+
+final class DeviceSyncTests: XCTestCase {
+    @MainActor
+    func testOneSwitchDrivesQueueAndStateAndRemembersTheFolder() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "kveikur-sync-\(UUID())"))
+        let library = try LibraryStore(url: tmp.appendingPathComponent("lib.sqlite"))
+        let metadata = MetadataStore(library: library)
+        let player = PlayerController(metadata: metadata)
+        let handoff = HandoffController(player: player, metadata: metadata, deviceName: "Test", defaults: defaults,
+                                        roots: { [] }, rows: { [] })
+        let shared = SharedStateController(library: library, playlists: nil, defaults: defaults, folder: tmp.appendingPathComponent("local"))
+        let sync = DeviceSync(handoff: handoff, sharedState: shared, defaults: defaults)
+        XCTAssertFalse(sync.enabled)
+
+        let folder = tmp.appendingPathComponent("Kveikur")
+        XCTAssertTrue(sync.enable(folder: folder))
+        XCTAssertEqual(handoff.folder?.lastPathComponent, "queue")
+        XCTAssertEqual(shared.folder?.lastPathComponent, "state")
+        XCTAssertEqual(handoff.folder?.deletingLastPathComponent().standardizedFileURL, folder.standardizedFileURL)
+
+        sync.disable()
+        XCTAssertNil(handoff.folder)
+        XCTAssertNil(shared.folder)
+        XCTAssertTrue(sync.enable(), "the last folder is reused")
+        XCTAssertEqual(sync.folder?.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertTrue(DeviceSync(handoff: handoff, sharedState: shared, defaults: defaults).enabled)
+    }
+}

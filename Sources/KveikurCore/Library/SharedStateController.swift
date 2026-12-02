@@ -5,7 +5,6 @@ import Foundation
 @MainActor
 public final class SharedStateController: ObservableObject {
     @Published public private(set) var folder: URL?
-    @Published public private(set) var status = ""
     /// Bumped when likes, ratings or playlists change, here or on another device.
     @Published public private(set) var version = 0
     /// A play was recorded or imported (statistics, smart lists).
@@ -14,22 +13,16 @@ public final class SharedStateController: ObservableObject {
     public let store: UserStateStore
     private let library: LibraryStore
     private let playlists: PlaylistStore?
-    private let defaults: UserDefaults
-    private var access: URL?
     private var refreshing = false
     private var pendingForce = false
-
-    private static let bookmarkKey = "sharedStateBookmark"
 
     public init(library: LibraryStore, playlists: PlaylistStore?, defaults: UserDefaults = .standard,
                 folder stateFolder: URL = UserStateStore.defaultFolder()) {
         self.library = library
         self.playlists = playlists
-        self.defaults = defaults
         let deviceID = defaults.string(forKey: "deviceID") ?? UUID().uuidString
         defaults.set(deviceID, forKey: "deviceID")
         store = UserStateStore(folder: stateFolder, deviceID: deviceID)
-        restoreFolder()
         refresh(force: true)
     }
 
@@ -114,53 +107,10 @@ public final class SharedStateController: ObservableObject {
         return imported
     }
 
-    // MARK: Folder
-
+    /// Set by `DeviceSync`; nil keeps likes, ratings and history on this device only.
     public func setFolder(_ url: URL?) {
-        access?.stopAccessingSecurityScopedResource()
-        access = nil
-        guard let url else {
-            folder = nil
-            defaults.removeObject(forKey: Self.bookmarkKey)
-            try? store.setSharedFolder(nil)
-            status = "Shared state sync is off"
-            return
-        }
-        guard url.startAccessingSecurityScopedResource() else {
-            status = "Kveikur could not access that folder"
-            return
-        }
-        if let bookmark = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            defaults.set(bookmark, forKey: Self.bookmarkKey)
-        }
-        try? store.setSharedFolder(url)
         folder = url
-        access = url
-        status = "Shared state folder connected"
-        refresh(force: true)
-    }
-
-    private func restoreFolder() {
-        guard let bookmark = defaults.data(forKey: Self.bookmarkKey) else { return }
-        var stale = false
-        guard let url = try? URL(resolvingBookmarkData: bookmark, options: Self.resolveOptions, relativeTo: nil,
-                                 bookmarkDataIsStale: &stale), url.startAccessingSecurityScopedResource() else {
-            status = "Choose the shared state folder again"
-            return
-        }
-        if stale, let fresh = try? url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil) {
-            defaults.set(fresh, forKey: Self.bookmarkKey)
-        }
         try? store.setSharedFolder(url)
-        folder = url
-        access = url
+        if url != nil { refresh(force: true) }
     }
-
-    #if os(macOS)
-    private static let bookmarkOptions: URL.BookmarkCreationOptions = .withSecurityScope
-    private static let resolveOptions: URL.BookmarkResolutionOptions = .withSecurityScope
-    #else
-    private static let bookmarkOptions: URL.BookmarkCreationOptions = []
-    private static let resolveOptions: URL.BookmarkResolutionOptions = []
-    #endif
 }
