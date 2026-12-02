@@ -34,6 +34,7 @@ final class AppModel: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private var watcher: FolderWatcher?
+    private var control: ControlServer?
 
     init() {
         let store: LibraryStore
@@ -80,6 +81,98 @@ final class AppModel: ObservableObject {
         }
         watcher?.watch(roots.map(\.path))
         rescan()
+        startControl()
+    }
+
+    private func startControl() {
+        let server = ControlServer { [weak self] request in
+            guard let self else { return .failure(request.id, "Kveikur is not running") }
+            return DispatchQueue.main.sync { self.control(request) }
+        }
+        do {
+            try server.start()
+            control = server
+        } catch {
+            NSLog("Kveikur: control socket unavailable (\(error))")
+        }
+    }
+
+    func control(_ request: ControlRequest) -> ControlResponse {
+        switch request.command {
+        case "status", "now-playing":
+            return status(request.id)
+        case "play":
+            if !player.isPlaying { player.playPause() }
+            return status(request.id, text: player.isPlaying ? "playing" : "nothing queued")
+        case "pause":
+            if player.isPlaying { player.playPause() }
+            return status(request.id, text: "paused")
+        case "next":
+            player.next()
+            return status(request.id, text: "next")
+        case "previous":
+            player.previous()
+            return status(request.id, text: "previous")
+        case "queue":
+            let tracks = player.queue.map { track($0) }
+            return ControlResponse(id: request.id, ok: true, text: tracks.map(Self.line).joined(separator: "\n"), tracks: tracks)
+        case "search":
+            let query = request.argument?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !query.isEmpty else { return .failure(request.id, "missing query") }
+            let rows = library.searchRows()
+            let hits = FuzzyIndex(items: rows) { [$0.artist, $0.album, $0.title, $0.path].compactMap { $0 }.joined(separator: " ") }
+                .search(query, limit: 20)
+            let tracks = hits.map { ControlTrack(path: $0.item.path, title: $0.item.title, artist: $0.item.artist, album: $0.item.album) }
+            return ControlResponse(id: request.id, ok: true, text: tracks.map(Self.line).joined(separator: "\n"), tracks: tracks)
+        case "play-album":
+            let name = request.argument?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !name.isEmpty else { return .failure(request.id, "missing album") }
+            let rows = library.searchRows().filter { Self.same($0.album, name) }.sorted { $0.path < $1.path }
+            guard !rows.isEmpty else { return .failure(request.id, "album not found") }
+            player.play(rows.map { URL(fileURLWithPath: $0.path) })
+            return status(request.id, text: "playing \(rows[0].album ?? name)")
+        case "like":
+            guard request.argument == nil || request.argument == "current" else { return .failure(request.id, "like current") }
+            guard let current = player.current, let artist = current.artist ?? current.albumArtist, let title = current.title else {
+                return .failure(request.id, "nothing playing")
+            }
+            let id = ControlLikes.trackID(artist: artist, album: current.album, title: title)
+            do {
+                try ControlLikes.like(trackID: id, folder: ControlLikes.stateFolder())
+            } catch {
+                return .failure(request.id, error.localizedDescription)
+            }
+            return ControlResponse(id: request.id, ok: true, text: "liked \(Self.line(track(current.url)))")
+        default:
+            return .failure(request.id, "unknown command")
+        }
+    }
+
+    private func status(_ id: String, text: String? = nil) -> ControlResponse {
+        let track = player.currentURL.map(self.track)
+        let line = [player.isPlaying ? "playing" : "paused", track.map(Self.line)].compactMap { $0 }.joined(separator: " ")
+        return ControlResponse(id: id, ok: true, text: text ?? line, playing: player.isPlaying,
+                               position: player.position, duration: player.clock.duration, track: track)
+    }
+
+    private func track(_ url: URL) -> ControlTrack {
+        let meta = url == player.currentURL ? player.current : metadata.cached(url.path)
+        return ControlTrack(path: url.path, title: meta?.title, artist: meta?.artist, album: meta?.album)
+    }
+
+    private static func line(_ track: ControlTrack) -> String {
+        let name = [track.artist, track.title].compactMap { $0 }.joined(separator: " - ")
+        return name.isEmpty ? track.path : "\(name)  \(track.path)"
+    }
+
+    private static func same(_ album: String?, _ query: String) -> Bool {
+        guard let album else { return false }
+        func key(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines)
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .lowercased()
+        }
+        return key(album) == key(query)
     }
 
     func rescan() {

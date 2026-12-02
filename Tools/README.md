@@ -18,3 +18,4 @@ cd Tools/<name> && swift build -c release && .build/release/<name> --help
 | Tool | What it does |
 | --- | --- |
 | [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment). |
+| [kveikurctl](kveikurctl) | Controls the running app: playback, search, and liking the current track. |

@@ -1042,3 +1042,36 @@ final class WordSyncTests: XCTestCase {
         XCTAssertFalse(LRCParser.serialize(l, words: false).contains("<"))
     }
 }
+
+final class ControlTests: XCTestCase {
+    func testRequestRoundTripsAsOneJSONLine() throws {
+        let request = ControlRequest(id: "1", command: "search", argument: "Radiohead")
+        let line = try ControlCodec.encode(request)
+        XCTAssertEqual(line.last, 0x0A)
+        XCTAssertEqual(try ControlCodec.request(from: line.dropLast()), request)
+        let response = ControlResponse(id: "1", ok: true, text: "ok", playing: false, track: ControlTrack(path: "/a.flac", title: "A"))
+        XCTAssertEqual(try ControlCodec.response(from: try ControlCodec.encode(response).dropLast()), response)
+    }
+
+    func testLikeWritesTheSharedLikesFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let id = ControlLikes.trackID(artist: "Sigur Rós", album: "Takk...", title: "Hoppípolla")
+        try ControlLikes.like(trackID: id, folder: folder, at: Date(timeIntervalSince1970: 20))
+        try ControlLikes.like(trackID: id, folder: folder, at: Date(timeIntervalSince1970: 10))
+        let data = try Data(contentsOf: folder.appendingPathComponent("likes.json"))
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let added = try XCTUnwrap(object["added"] as? [String: Double])
+        XCTAssertEqual(Set(object.keys), ["added", "removed"])
+        XCTAssertGreaterThan(added[id] ?? 0, added.values.first ?? 0 - 1)
+        XCTAssertEqual(added.count, 1)
+    }
+
+    func testSocketAnswersOnTheSameConnection() throws {
+        let url = URL(fileURLWithPath: "/tmp/kveikur-ctl-\(UUID().uuidString).sock")
+        let server = ControlServer(socket: url) { ControlResponse(id: $0.id, ok: true, text: $0.command) }
+        try server.start()
+        defer { server.stop() }
+        let response = try ControlClient.send(ControlRequest(id: "9", command: "status"), socket: url)
+        XCTAssertEqual(response, ControlResponse(id: "9", ok: true, text: "status"))
+    }
+}

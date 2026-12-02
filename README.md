@@ -15,7 +15,7 @@ What it does:
 - **History.** Plays are stored locally. You get statistics, Most/Recently Played playlists, and scrobbling to Last.fm and ListenBrainz.
 - **Restores state.** On launch the folder, cursor, queue and position come back.
 
-Hold `⌘` for a moment to see every shortcut.
+Hold `⌘` for a moment to see every shortcut. `kveikurctl` in `Tools/` controls the running app from the shell.
 
 ## Install
 
