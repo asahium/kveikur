@@ -19,3 +19,4 @@ cd Tools/<name> && swift build -c release && .build/release/<name> --help
 | --- | --- |
 | [kveikur-bench](kveikur-bench) | Core benchmarks with budgets, and CPU / wake-up / energy measurements of the running app. |
 | [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment). |
+| [kveikur-verify](kveikur-verify) | Checks library integrity: FLAC MD5 against the decoded samples, decode errors, truncation, CUE sheets with a missing image. Report only. |
