@@ -36,18 +36,18 @@ Kveikur is a native, folder-first music player for one listener with a large loc
 
 ## Where to start
 
-### Bit-perfect and gapless, proven by offline renders
+### Stability: device disruptions survive cleanly
 
-**Why this first:** the visible-window cost is fixed (Phase 1). The next promise to secure is the first one in `README.md`: "gapless, bit-perfect when it can be". No test checks it at the sample level, and every audiophile item below touches the audio path. `AVAudioEngine` manual rendering mode can render the real graph faster than real time and compare it bit for bit with the source, without a sound card.
+**Why this first:** offline-render tests now prove bit-perfect and gapless output up to the mixer (`Tests/KveikurCoreTests/OfflineRenderTests.swift`). The next stability risk is the live device: unplugging the DAC, another app changing the rate, sleep and wake. Phase 2 lists these, and they are not tested.
 
 **First actions**
-1. Add an offline-render harness for tests to `PlaybackEngine`, built on `enableManualRenderingMode`.
-2. Bit-perfect test: generated 16/24-bit sources must come out sample-identical at volume 1 with no DSP. EQ, ReplayGain or volume must change the samples and turn `bitPerfect` off.
-3. Gapless test: a sine split across two files must join with no inserted or dropped sample. Cover WAV, FLAC and ALAC, and a 44.1 → 48 kHz rebuild.
+1. Add a fake backend behind `AudioHardware` (device list, rates, hog mode, change notifications) for tests.
+2. Script the disruptions against it: the device disappears mid-track, the rate changes underneath, the default output switches.
+3. Assert playback pauses or moves without a crash or a stuck engine. Then check by hand on the owner's DAC.
 
 **Done when**
-- Both tests run in `swift test` and fail when a one-sample gap or a 0.999 gain is introduced on purpose.
-- `README.md` states which formats and chains are verified bit-perfect.
+- The disruption tests pass in `swift test`.
+- Unplugging the DAC during playback, done by hand, neither crashes nor leaves the engine running.
 
 ## Roadmap
 
@@ -75,10 +75,12 @@ Kveikur is a native, folder-first music player for one listener with a large loc
 **Why now:** stability comes before new audio features. A crash or a stuck engine costs more listening than any missing DSP.
 
 **Scope**
-- [ ] **Sample-level playback tests** (Where to start): an offline-render harness on `AVAudioEngine` manual rendering.
-  - 16/24-bit sources must come out sample-identical through the default chain;
-  - EQ, ReplayGain or volume must change the samples and turn `bitPerfect` off;
-  - a sine split across two files must join with no inserted or dropped sample (WAV, FLAC, ALAC, and a 44.1 → 48 kHz rebuild).
+- [x] **Sample-level playback tests:** an offline-render harness on `AVAudioEngine` manual rendering (`PlaybackEngine(offline:)`, `OfflineRenderTests`).
+  - 16/24-bit sources at 44.1 and 96 kHz come out bit-identical through the default chain, a flat EQ included;
+  - EQ, volume and ReplayGain change the samples and turn `bitPerfect` off;
+  - a sine split across two files at a non-zero crossing joins with no inserted or dropped sample (WAV, FLAC, ALAC, late `setNext`, and a 44.1 → 48 kHz rebuild);
+  - injecting a 0.999 gain or a one-sample gap makes the tests fail;
+  - not covered yet: AAC/MP3 priming, CUE segments, seek and pause, and the device stage after the mixer.
 - [ ] Device disruption tests through the offline harness and `AudioHardware` with a fake backend:
   - DAC unplugged mid-track;
   - another app changing the device rate;
