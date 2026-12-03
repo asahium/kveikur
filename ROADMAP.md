@@ -172,6 +172,12 @@ Kveikur is a native, folder-first music player for one listener with a large loc
 ## Good ideas
 
 ### Now
+- **Karaoke and Analysis budgets:** while shown, karaoke costs 22.3% CPU and 50 mW, and the Analysis tab 14.0% and 39 mW (M1 Max, `energy --auto`). Plain playback with the window visible costs 2.7%. Directions:
+  - draw the static background once;
+  - redraw only the active line's fill;
+  - cap the spectrum at the display's needs and skip frames when nothing changed;
+  - compute the FFT off the main thread.
+  Target: half of today's cost, re-measured with the `karaoke-open` and `playing-analysis` states. Medium.
 - **Keep the energy numbers current:** rerun `kveikur-bench energy --auto` (it refuses to start while audio plays) after UI or playback changes, and update the README table.
 - **ReplayGain mode shown in the signal path:** track, album or off, plus pre-amp. The data is already in `ReplayGainStore`. Small.
 - **Stop timers that are not needed:** the 1 s scrobble tick and the 15 s save tick while paused (paused is already only about 1.2 wake-ups/s, so measure first). Small.
