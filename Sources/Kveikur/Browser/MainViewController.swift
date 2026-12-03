@@ -136,6 +136,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
 
         let statusBar = makeStatusBar()
         let transport = NSHostingView(rootView: TransportBar(player: app.player) { [weak self] in self?.perform(.revealPlaying) })
+        // No intrinsic size: otherwise every clock tick re-lays out the whole window.
+        transport.sizingOptions = []
         transport.wantsLayer = true
         transport.layer?.backgroundColor = Theme.barBackground.cgColor
         let sep1 = SeparatorLine()
@@ -165,6 +167,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             transport.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             transport.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             transport.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            transport.heightAnchor.constraint(equalToConstant: 56),
             palette.view.topAnchor.constraint(equalTo: root.topAnchor, constant: 60),
             palette.view.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             palette.view.widthAnchor.constraint(equalToConstant: 680),

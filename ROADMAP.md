@@ -36,29 +36,18 @@ Kveikur is a native, folder-first music player for one listener with a large loc
 
 ## Where to start
 
-### Make a visible window cheap during playback
+### Bit-perfect and gapless, proven by offline renders
 
-**Why this first:** the energy run on 3 December 2026 (`Tools/kveikur-bench energy --auto`, MacBook Pro M1 Max) showed:
-
-| State | CPU | Wake-ups/s | Energy |
-|---|---|---|---|
-| Playing, window **visible** (Output tab) | 13.3% | 23 | 29 mW |
-| Playing, window **hidden** | 1.7% | 3 | 1.7 mW |
-| Paused | 0.05% | — | 0.02 mW |
-
-About 85% of the cost of playback is drawing, not decoding. It is the largest energy saving found, it is the owner's first priority, and it does not touch the audio path.
+**Why this first:** the visible-window cost is fixed (Phase 1). The next promise to secure is the first one in `README.md`: "gapless, bit-perfect when it can be". No test checks it at the sample level, and every audiophile item below touches the audio path. `AVAudioEngine` manual rendering mode can render the real graph faster than real time and compare it bit for bit with the source, without a sound card.
 
 **First actions**
-1. Profile 60 s of playback with the window visible on each inspector tab (Instruments Time Profiler and Core Animation, or `sample`). Name the views and timers that redraw: transport position slider, now-playing row, inspector tabs, the 10 Hz clock.
-2. Redraw only what changed, and only as often as the eye needs:
-   - the position at 1–2 Hz or tied to display refresh, only when its pixel moves;
-   - no SwiftUI re-render of whole panels per clock tick;
-   - nothing redraws for tabs that are not shown.
-3. Re-measure every tab with `kveikur-bench energy` and record before/after in the commit.
+1. Add an offline-render harness for tests to `PlaybackEngine`, built on `enableManualRenderingMode`.
+2. Bit-perfect test: generated 16/24-bit sources must come out sample-identical at volume 1 with no DSP. EQ, ReplayGain or volume must change the samples and turn `bitPerfect` off.
+3. Gapless test: a sine split across two files must join with no inserted or dropped sample. Cover WAV, FLAC and ALAC, and a 44.1 → 48 kHz rebuild.
 
 **Done when**
-- Playing with the window visible costs at most about 3% CPU and 5 mW on the same machine, measured on each inspector tab except Analysis, whose live spectrum gets its own stated budget.
-- `README.md` and the site carry the new numbers.
+- Both tests run in `swift test` and fail when a one-sample gap or a 0.999 gain is introduced on purpose.
+- `README.md` states which formats and chains are verified bit-perfect.
 
 ## Roadmap
 
@@ -71,7 +60,11 @@ About 85% of the cost of playback is drawing, not decoding. It is the largest en
 - [x] `Tools/kveikur-bench energy` (`--guided`, `--auto`): CPU, idle and interrupt wake-ups and energy from `proc_pid_rusage`, in paused, playing, hidden and sync states. Results go to `~/Library/Logs/Kveikur/energy.csv`.
 - [x] Rule in `AGENTS.md`: new periodic work needs before/after numbers.
 - [x] The site's "zero CPU when paused" checked: paused is 0.05% CPU and about one wake-up a second (not zero). The site and README now carry measured numbers.
-- [x] Finding: a visible window during playback costs about 8× a hidden one (see Where to start).
+- [x] Visible-window playback cut from 13.3% CPU / 23.6 wake-ups/s / 29 mW to 2.7% / 4.1 / 3.2 mW (M1 Max, `energy --auto`).
+  - Fix 1: the hidden karaoke overlay no longer renders or observes the clock.
+  - Fix 2: the clock ticks once a second, on whole seconds, unless a view asks for more (word-synced lyrics ask for 10 Hz while shown).
+  - Fix 3: the transport bar's hosting view has no intrinsic size.
+- [x] `kveikur-bench profile`: relaunches Kveikur, plays with the window visible and saves a `sample` call tree.
 
 **Exit criteria**
 - Met: CI runs the core budgets; README and site carry measured numbers.
@@ -82,7 +75,7 @@ About 85% of the cost of playback is drawing, not decoding. It is the largest en
 **Why now:** stability comes before new audio features. A crash or a stuck engine costs more listening than any missing DSP.
 
 **Scope**
-- [ ] **Sample-level playback tests:** an offline-render harness on `AVAudioEngine` manual rendering.
+- [ ] **Sample-level playback tests** (Where to start): an offline-render harness on `AVAudioEngine` manual rendering.
   - 16/24-bit sources must come out sample-identical through the default chain;
   - EQ, ReplayGain or volume must change the samples and turn `bitPerfect` off;
   - a sine split across two files must join with no inserted or dropped sample (WAV, FLAC, ALAC, and a 44.1 → 48 kHz rebuild).

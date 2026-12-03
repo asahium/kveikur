@@ -24,6 +24,7 @@ final class KaraokeOverlay: NSHostingView<KaraokeView> {
 
     func show() {
         guard isHidden else { return }
+        visibility.mounted = true
         isHidden = false
         visibility.shown = true
         NSAnimationContext.runAnimationGroup { ctx in
@@ -40,7 +41,10 @@ final class KaraokeOverlay: NSHostingView<KaraokeView> {
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                if self?.visibility.shown == false { self?.isHidden = true }
+                if self?.visibility.shown == false {
+                    self?.isHidden = true
+                    self?.visibility.mounted = false
+                }
             }
         })
     }
@@ -49,16 +53,22 @@ final class KaraokeOverlay: NSHostingView<KaraokeView> {
 struct KaraokeView: View {
     @MainActor final class Visibility: ObservableObject {
         @Published var shown = false
+        /// False once the fade-out ends: a hidden overlay renders nothing and observes no clock.
+        @Published var mounted = false
     }
 
     @ObservedObject var model: InspectorModel
     @ObservedObject var player: PlayerController
-    @ObservedObject var clock: PlaybackClock
+    let clock: PlaybackClock
     @ObservedObject var visibility: Visibility
 
     private var isCurrent: Bool { model.lyricsURL != nil && model.lyricsURL == player.currentURL }
 
     var body: some View {
+        if visibility.mounted { overlay } else { Color.clear }
+    }
+
+    private var overlay: some View {
         ZStack {
             Color(nsColor: Theme.nord0)
             RadialGradient(colors: [Color(nsColor: Theme.nord10).opacity(0.22), .clear],
@@ -142,7 +152,13 @@ struct KaraokeView: View {
         }
     }
 
-    private var footer: some View {
+    private var footer: some View { KaraokeFooter(clock: clock) }
+}
+
+private struct KaraokeFooter: View {
+    @ObservedObject var clock: PlaybackClock
+
+    var body: some View {
         HStack(spacing: 12) {
             Text(Format.duration(clock.time)).monospacedDigit()
             GeometryReader { geo in

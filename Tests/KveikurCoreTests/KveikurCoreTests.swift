@@ -1423,3 +1423,19 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertTrue(DeviceSync(handoff: handoff, sharedState: shared, defaults: defaults).enabled)
     }
 }
+
+final class ClockDemandTests: XCTestCase {
+    @MainActor
+    func testClockTicksOnceASecondUnlessAViewAsksForMore() throws {
+        let library = try LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        let player = PlayerController(metadata: MetadataStore(library: library))
+        XCTAssertEqual(player.clockInterval, 1)
+        player.setClockDemand("lyrics", 0.1)
+        player.setClockDemand("analysis", 0.5)
+        XCTAssertEqual(player.clockInterval, 0.1)
+        player.setClockDemand("lyrics", nil)
+        XCTAssertEqual(player.clockInterval, 0.5)
+        player.setClockDemand("analysis", nil)
+        XCTAssertEqual(player.clockInterval, 1)
+    }
+}
