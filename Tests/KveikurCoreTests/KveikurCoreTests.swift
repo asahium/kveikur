@@ -1439,3 +1439,25 @@ final class ClockDemandTests: XCTestCase {
         XCTAssertEqual(player.clockInterval, 1)
     }
 }
+
+final class SignalPathLabelTests: XCTestCase {
+    func testLabelAndTheWidestStatusSlot() {
+        var p = SignalPath()
+        p.sourceRate = 44100; p.deviceRate = 44100; p.sourceChannels = 2
+        XCTAssertEqual(p.label, "44.1 → 44.1 kHz · bit-perfect")
+        p.softwareVolume = 0.99
+        XCTAssertEqual(p.label, "44.1 → 44.1 kHz · software volume")
+        p.exclusive = true
+        XCTAssertEqual(p.label, "44.1 → 44.1 kHz · software volume · exclusive")
+
+        // The transport bar reserves `widestStatus`; every status must fit in it, or the volume slider jitters again.
+        var statuses: Set<String> = []
+        for (volume, gain, eq, device) in [(1, 0, false, 44100.0), (0.5, 0, false, 44100), (1, -3, false, 44100), (1, 0, true, 44100), (1, 0, false, 48000)] as [(Float, Float, Bool, Double)] {
+            var q = SignalPath()
+            q.sourceRate = 44100; q.deviceRate = device; q.softwareVolume = volume; q.gainDB = gain; q.equalizer = eq
+            statuses.insert(q.status)
+        }
+        XCTAssertEqual(statuses, ["bit-perfect", "software volume", "DSP", "resampling"])
+        XCTAssertTrue(statuses.allSatisfy { $0.count <= SignalPath.widestStatus.count })
+    }
+}
