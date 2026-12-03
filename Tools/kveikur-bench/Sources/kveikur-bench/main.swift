@@ -160,8 +160,18 @@ enum Energy {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
     }
 
+    /// A playing state counts only if audio ran for the whole window (a queue can end mid-run).
+    static func measurePlaying(seconds: Double, label: String) -> Bool {
+        if !outputRunning() { send("playPause"); Thread.sleep(forTimeInterval: 3) }
+        guard outputRunning() else {
+            print("\(label): playback is not running (queue ended?), skipped")
+            return false
+        }
+        return measure(seconds: seconds, label: label, requirePlaying: true) != nil
+    }
+
     @discardableResult
-    static func measure(seconds: Double, label: String) -> [Double]? {
+    static func measure(seconds: Double, label: String, requirePlaying: Bool = false) -> [Double]? {
         guard let pid = app?.processIdentifier, let a = Counters(pid: pid) else {
             fputs("Kveikur is not running\n", stderr)
             return nil
@@ -169,6 +179,10 @@ enum Energy {
         Thread.sleep(forTimeInterval: seconds)
         guard let b = Counters(pid: pid) else {
             fputs("Kveikur quit during the measurement\n", stderr)
+            return nil
+        }
+        if requirePlaying, !outputRunning() {
+            print("\(label): playback stopped during the window, not counted")
             return nil
         }
         let row = [Double(b.cpuNs - a.cpuNs) / 1e9 / seconds * 100,
@@ -268,17 +282,22 @@ enum Energy {
             guard launch(appURL) else { return false }
             print("Letting the launch scan finish…")
             Thread.sleep(forTimeInterval: 45)
+            // Same inspector tab every run, so rows compare; Analysis has its own state.
+            send("tabOutput"); Thread.sleep(forTimeInterval: 1)
             ok = ok && measure(seconds: seconds, label: "paused") != nil
             guard play() else { return false }
-            ok = ok && measure(seconds: seconds, label: "playing") != nil
+            ok = ok && measurePlaying(seconds: seconds, label: "playing")
             app?.hide(); Thread.sleep(forTimeInterval: 3)
-            ok = ok && measure(seconds: seconds, label: "playing-hidden") != nil
+            ok = ok && measurePlaying(seconds: seconds, label: "playing-hidden")
             app?.unhide(); app?.activate(); Thread.sleep(forTimeInterval: 3)
+            send("tabAnalysis"); Thread.sleep(forTimeInterval: 3)
+            ok = ok && measurePlaying(seconds: seconds, label: "playing-analysis")
+            send("tabOutput"); Thread.sleep(forTimeInterval: 1)
             // ⌘L karaoke: costs while shown, nothing once closed again.
             send("karaoke"); Thread.sleep(forTimeInterval: 3)
-            ok = ok && measure(seconds: seconds, label: "karaoke-open") != nil
+            ok = ok && measurePlaying(seconds: seconds, label: "karaoke-open")
             send("karaoke"); Thread.sleep(forTimeInterval: 3)
-            ok = ok && measure(seconds: seconds, label: "karaoke-closed") != nil
+            ok = ok && measurePlaying(seconds: seconds, label: "karaoke-closed")
             send("playPause"); settle(paused: true)
             ok = ok && measure(seconds: seconds, label: "paused-after-play") != nil
 
@@ -286,9 +305,10 @@ enum Energy {
             _ = shell("/usr/bin/defaults", "write", bundleID, "syncEnabled", "-bool", "true")
             guard launch(appURL) else { return false }
             Thread.sleep(forTimeInterval: 45)
+            send("tabOutput"); Thread.sleep(forTimeInterval: 1)
             ok = ok && measure(seconds: seconds, label: "paused-sync") != nil
             guard play() else { return false }
-            ok = ok && measure(seconds: seconds, label: "playing-sync") != nil
+            ok = ok && measurePlaying(seconds: seconds, label: "playing-sync")
             send("playPause")
             return ok
         }

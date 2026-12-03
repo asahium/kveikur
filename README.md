@@ -27,6 +27,8 @@ Measured with `Tools/kveikur-bench energy --auto` on a MacBook Pro (M1 Max, macO
 | Paused | 0.07% | 1.2 | 0.02 mW |
 | Playing, window hidden | 1.7% | 2.4 | 1.2 mW |
 | Playing, window visible | 2.7% | 4.1 | 3.2 mW |
+| Playing, Analysis tab (live spectrum) | 14.0% | 24.5 | 39 mW |
+| Playing, karaoke shown | 22.3% | 67.7 | 50 mW |
 | Paused, Sync on | 0.08% | 1.2 | 0.06 mW |
 
 Playing with the window visible used to cost 13.3% CPU and 29 mW: the hidden karaoke overlay redrew on every clock tick and the clock ran at 10 Hz. Both are fixed.
