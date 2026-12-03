@@ -22,13 +22,19 @@ public struct SignalPath: Equatable, Sendable {
 
     public var label: String {
         guard sourceRate > 0 else { return deviceName }
-        let src = SourceFormat.formatRate(sourceRate)
-        let dst = SourceFormat.formatRate(deviceRate)
-        var parts = ["\(src) → \(dst) kHz"]
-        parts.append(bitPerfect ? "bit-perfect" : (resampling ? "resampling" : (processing ? "DSP" : "software volume")))
+        var parts = [rates, status]
         if exclusive { parts.append("exclusive") }
         return parts.joined(separator: " · ")
     }
+
+    public var rates: String { "\(SourceFormat.formatRate(sourceRate)) → \(SourceFormat.formatRate(deviceRate)) kHz" }
+
+    public var status: String {
+        bitPerfect ? "bit-perfect" : (resampling ? "resampling" : (processing ? "DSP" : "software volume"))
+    }
+
+    /// The widest `status`, for a label that must not change width when the status does.
+    public static let widestStatus = "software volume"
 }
 
 public protocol PlaybackEngineDelegate: AnyObject {

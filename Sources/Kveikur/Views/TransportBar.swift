@@ -131,13 +131,25 @@ private struct DeviceMenu: View {
             Toggle("Match sample rate", isOn: $player.matchSampleRate)
             Toggle("Exclusive mode (hog)", isOn: $player.exclusiveMode)
         } label: {
+            let path = player.signalPath
             HStack(spacing: 4) {
                 Image(systemName: "hifispeaker")
-                Text(player.signalPath.sourceRate > 0 ? player.signalPath.label : player.signalPath.deviceName)
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(player.signalPath.bitPerfect ? Color.green : Color.secondary)
-                    .lineLimit(1)
+                if path.sourceRate > 0 {
+                    Text(path.rates + " ·")
+                    // Volume 1.0 alone is bit-perfect, so dragging the volume slider to its right end flips the status;
+                    // a slot as wide as the widest status keeps the sliders from moving under the cursor.
+                    ZStack(alignment: .leading) {
+                        Text(SignalPath.widestStatus).hidden()
+                        Text(path.status)
+                    }
+                    if path.exclusive { Text("· exclusive") }
+                } else {
+                    Text(path.deviceName)
+                }
             }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(path.bitPerfect ? Color.green : Color.secondary)
+            .lineLimit(1)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
