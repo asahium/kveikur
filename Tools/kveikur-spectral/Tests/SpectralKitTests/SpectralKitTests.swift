@@ -184,6 +184,8 @@ final class SpectralKitTests: XCTestCase {
     func testSilentFileIsNotPadded() {
         XCTAssertNil(Detect.paddedFlag(lowByteSet: false, nonzero: 0, scanned: 1_000_000))
         XCTAssertNil(Detect.paddedFlag(lowByteSet: true, nonzero: 10, scanned: 100))
+        // A real low byte found only after many samples (a long quiet intro) still clears the verdict.
+        XCTAssertNil(Detect.paddedFlag(lowByteSet: true, nonzero: 200_000, scanned: 200_000))
     }
 
     func testLossyCodecFilesAreNotFlagged() throws {
