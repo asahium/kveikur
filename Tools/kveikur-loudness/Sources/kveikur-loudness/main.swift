@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import KveikurCore
 import LoudnessKit
@@ -190,6 +191,12 @@ func run() {
     }
     say("\nDone.")
     for (k, v) in stats.sorted(by: { $0.key < $1.key }) { say("  \(k): \(v)") }
+}
+
+// The app rewrites replaygain.json from memory when it measures a track, which would drop what this run adds.
+if o.appCache, !o.dryRun, !NSRunningApplication.runningApplications(withBundleIdentifier: "dev.kveikur.player").isEmpty {
+    FileHandle.standardError.write(Data("Kveikur is running: quit it first so the results reach its ReplayGain cache, or pass --no-app-cache.\n".utf8))
+    exit(1)
 }
 
 if !o.fast {

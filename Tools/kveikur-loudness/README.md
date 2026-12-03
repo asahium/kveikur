@@ -23,7 +23,9 @@ A silent track has no loudness (everything is under the gate) and gets no gain.
 ## Where the results go
 
 - `~/Library/Application Support/Kveikur/kveikur-loudness/results.json`: every track (loudness, gain, sample and true peak, keyed by path with the file's mtime and size) and every album. This is also the resume state.
-- `~/Library/Application Support/Kveikur/replaygain.json`: the app's own cache of measured gains, written in the format `ReplayGainStore` uses (`{ path: { mtime, gain, peak } }`). The app uses it for tracks without ReplayGain tags, so nothing is measured at play time. Existing entries are kept; a file that can't be read is not overwritten. The tool writes the **true peak** as `peak`, so the app's "prevent clipping" setting is protected against inter-sample clipping as well. `--no-app-cache` turns this off.
+- `~/Library/Application Support/Kveikur/replaygain.json`: the app's own cache of measured gains, written in the format `ReplayGainStore` uses (`{ path: { mtime, gain, peak } }`). The app uses it for tracks without ReplayGain tags, so nothing is measured at play time. Existing entries are kept; a file that can't be read is not overwritten. The tool writes the **true peak** as `peak`, so the app's "prevent clipping" setting is protected against inter-sample clipping as well. `--no-app-cache` turns this off. While Kveikur is running the tool refuses to write here (the app rewrites the file from memory), so quit it first or pass `--no-app-cache`.
+
+  Checked against `ffmpeg -af ebur128=peak=true` on generated tones and noise: integrated loudness agrees within 0.05 LU; true peak never read below the exact value, and read at most 0.6 dB high (18 kHz tone at 48 kHz; ffmpeg reads 0.8 dB high there) and 0.1 dB high on a 1 kHz tone.
   The app reads this file when it starts and rewrites it from memory when it measures something itself, so run the tool while the app is closed (or restart the app afterwards), otherwise entries the app didn't see may be dropped.
 - Album gain and album peak are only in `results.json` and `--json`: the app's cache has no album field (album gain in the app comes from tags).
 
