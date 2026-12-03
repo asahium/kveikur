@@ -2,8 +2,8 @@ import Accelerate
 import Foundation
 
 /// Real FFT with a Hann window; returns power per bin (n/2 bins).
-final class PowerSpectrum {
-    let size: Int
+public final class PowerSpectrum {
+    public let size: Int
     private let log2n: vDSP_Length
     private let setup: FFTSetup
     private var window: [Float]
@@ -12,7 +12,7 @@ final class PowerSpectrum {
     private var windowed: [Float]
     private let norm: Float
 
-    init(size: Int) {
+    public init(size: Int) {
         self.size = size
         log2n = vDSP_Length(log2(Double(size)))
         setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))!
@@ -28,7 +28,7 @@ final class PowerSpectrum {
     deinit { vDSP_destroy_fftsetup(setup) }
 
     /// `samples` must hold at least `size` values.
-    func power(_ samples: UnsafePointer<Float>, into out: inout [Float]) {
+    public func power(_ samples: UnsafePointer<Float>, into out: inout [Float]) {
         vDSP_vmul(samples, 1, window, 1, &windowed, 1, vDSP_Length(size))
         real.withUnsafeMutableBufferPointer { rp in
             imag.withUnsafeMutableBufferPointer { ip in
@@ -47,7 +47,7 @@ final class PowerSpectrum {
         vDSP_vsmul(out, 1, &scale, &out, 1, vDSP_Length(size / 2))
     }
 
-    static func db(_ power: Float) -> Float {
+    public static func db(_ power: Float) -> Float {
         10 * log10(max(power, 1e-14))
     }
 }
