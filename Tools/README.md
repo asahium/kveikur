@@ -19,3 +19,4 @@ cd Tools/<name> && swift build -c release && .build/release/<name> --help
 | --- | --- |
 | [kveikur-bench](kveikur-bench) | Core benchmarks with budgets, and CPU / wake-up / energy measurements of the running app. |
 | [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment). |
+| [kveikur-backup](kveikur-backup) | Exports likes, ratings, playlists and the full listening history (native JSON bundle, `plays.csv`, ListenBrainz JSON) and merges a bundle back without duplicates. |
