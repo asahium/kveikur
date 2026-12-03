@@ -6,7 +6,7 @@ Kveikur is a native macOS player for music kept in folders. You browse it like [
 
 What it does:
 
-- **Playback.** Gapless, bit-perfect when it can be. It matches the device sample rate, can take exclusive mode, and supports ReplayGain and a 10-band EQ with AutoEQ import.
+- **Playback.** Gapless, bit-perfect when it can be (verified sample for sample in offline renders: 16- and 24-bit PCM at 44.1 and 96 kHz through the default chain, and gapless joins for WAV, FLAC and ALAC, including a 44.1 → 48 kHz switch; the device stage after the mixer is not covered). It matches the device sample rate, can take exclusive mode, and supports ReplayGain and a 10-band EQ with AutoEQ import.
 - **Formats.** FLAC, ALAC, AAC, MP3, WAV, AIFF, Ogg Vorbis and Opus. Single-image rips with a CUE sheet play as separate tracks.
 - **Lyrics.** Uses a `.lyricsfile.yaml` or `.lrc` file or embedded tags, then LRCLIB, NetEase or Genius, preferring word-synced over line-synced. Words light up as they are sung, and there is a full-screen karaoke view.
 - **Tags and files.** Edit tags, rename and move to Trash from the right-click menu only, so no keystroke can delete anything.
