@@ -110,6 +110,18 @@ public struct CueSheet: Sendable, Equatable {
         return sheet.tracks.isEmpty ? nil : sheet
     }
 
+    /// Every FILE entry of a sheet with the audio file the app would play for it (nil: nothing on disk matches).
+    /// Unlike `load`, sheets whose images are all missing are still reported. nil when the sheet can't be read.
+    public static func referencedImages(at url: URL) -> [(name: String, file: URL?)]? {
+        guard let data = try? Data(contentsOf: url), data.count < 1 << 20 else { return nil }
+        var names: [String] = []
+        for line in decode(data).split(whereSeparator: \.isNewline) {
+            let words = tokens(String(line))
+            if words.first?.uppercased() == "FILE", words.count > 1, !names.contains(words[1]) { names.append(words[1]) }
+        }
+        return names.map { ($0, resolve($0, sheet: url, onlyFile: names.count == 1)) }
+    }
+
     /// Splits a cue line into words, keeping "quoted strings" whole.
     static func tokens(_ line: String) -> [String] {
         var out: [String] = []
