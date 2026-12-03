@@ -273,7 +273,12 @@ enum Energy {
             ok = ok && measure(seconds: seconds, label: "playing") != nil
             app?.hide(); Thread.sleep(forTimeInterval: 3)
             ok = ok && measure(seconds: seconds, label: "playing-hidden") != nil
-            app?.unhide(); app?.activate()
+            app?.unhide(); app?.activate(); Thread.sleep(forTimeInterval: 3)
+            // ⌘L karaoke: costs while shown, nothing once closed again.
+            send("karaoke"); Thread.sleep(forTimeInterval: 3)
+            ok = ok && measure(seconds: seconds, label: "karaoke-open") != nil
+            send("karaoke"); Thread.sleep(forTimeInterval: 3)
+            ok = ok && measure(seconds: seconds, label: "karaoke-closed") != nil
             send("playPause"); settle(paused: true)
             ok = ok && measure(seconds: seconds, label: "paused-after-play") != nil
 
@@ -287,7 +292,7 @@ enum Energy {
             send("playPause")
             return ok
         }
-        print("Saved to \(csv.path)")
+        if ok { print("Saved to \(csv.path)") }
         return ok
     }
 
