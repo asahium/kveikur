@@ -110,7 +110,14 @@ public final class PlaybackEngine: @unchecked Sendable {
     /// A paused engine still runs the device IO cycle; after this long it is stopped, and resume rebuilds at the same frame.
     static let idleStopDelay: TimeInterval = 20
 
-    public init() {
+    /// Tests only: the graph renders into buffers through `render(frames:)` and never touches an output device.
+    private let offline: Bool
+    private var offlineDone: [(end: Int64, generation: Int, endsSlot: Slot?)] = []
+
+    public convenience init() { self.init(offline: false) }
+
+    init(offline: Bool) {
+        self.offline = offline
         engine.attach(player)
         engine.attach(eq)
         eq.bypass = true
@@ -339,6 +346,7 @@ public final class PlaybackEngine: @unchecked Sendable {
         formatBreakURL = nil
         feedingDone = false
         orphanEnd = nil
+        offlineDone = []
     }
 
     private func updateSnapshot(_ change: (inout Snapshot) -> Void) {
@@ -369,6 +377,7 @@ public final class PlaybackEngine: @unchecked Sendable {
 
     /// Makes sure the graph runs `format`, matching the device rate when enabled.
     private func configure(for format: AVAudioFormat) throws {
+        if offline { return try configureOffline(for: format) }
         #if os(macOS)
         let device = effectiveDevice()
         let targetRate = matchSampleRate ? AudioHardware.bestRate(for: format.sampleRate, device: device) : nil
@@ -410,6 +419,53 @@ public final class PlaybackEngine: @unchecked Sendable {
         publishSignalPath()
     }
 
+    private func configureOffline(for format: AVAudioFormat) throws {
+        if let cf = connectedFormat, Self.compatible(cf, format), engine.isRunning { return }
+        engine.stop()
+        if tapInstalled {
+            player.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        guard let out = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: format.channelCount) else { return }
+        try engine.enableManualRenderingMode(.offline, format: out, maximumFrameCount: 4096)
+        engine.connect(player, to: eq, format: format)
+        engine.connect(eq, to: engine.mainMixerNode, format: format)
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: out)
+        engine.mainMixerNode.outputVolume = volume
+        connectedFormat = format
+        applyEQ()
+        reinstallTap()
+        engine.prepare()
+        try engine.start()
+        publishSignalPath()
+    }
+
+    /// Tests only: renders up to `frames` frames of the running graph, one chunk per queue turn so the feeder keeps
+    /// up like it does against a device; shorter when the engine stops or the graph is rebuilt at another rate.
+    func render(frames: Int) -> AVAudioPCMBuffer? {
+        guard let format = queue.sync(execute: { offline && engine.isRunning ? engine.manualRenderingFormat : nil }),
+              let result = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let chunk = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { return nil }
+        while Int(result.frameLength) < frames {
+            let n = min(AVAudioFrameCount(frames) - result.frameLength, chunk.frameCapacity)
+            let ok = queue.sync { () -> Bool in
+                guard engine.isRunning, engine.manualRenderingFormat == format else { return false }
+                return (try? engine.renderOffline(n, to: chunk)) == .success && chunk.frameLength > 0
+            }
+            guard ok else { break }
+            for c in 0..<Int(format.channelCount) {
+                memcpy(result.floatChannelData![c] + Int(result.frameLength), chunk.floatChannelData![c],
+                       Int(chunk.frameLength) * MemoryLayout<Float>.size)
+            }
+            result.frameLength += chunk.frameLength
+            queue.sync { releaseRenderedBuffers() }
+        }
+        return result
+    }
+
+    /// Tests only: waits for the engine queue's pending work.
+    func drain() { queue.sync {} }
+
     private func scheduleIdleStop() {
         idleStop?.cancel()
         let gen = generation
@@ -442,6 +498,10 @@ public final class PlaybackEngine: @unchecked Sendable {
         path.deviceName = session.currentRoute.outputs.first?.portName ?? "iPhone"
         path.deviceRate = session.sampleRate
         #endif
+        if offline {
+            path.deviceName = "Offline"
+            path.deviceRate = connectedFormat?.sampleRate ?? 0
+        }
         path.softwareVolume = volume
         if let g = current?.gain, g != 1 { path.gainDB = 20 * log10(g) }
         path.equalizer = eqSettings.active
@@ -584,9 +644,24 @@ public final class PlaybackEngine: @unchecked Sendable {
         let gen = generation
         inFlight += 1
         scheduledFrames += Int64(buffer.frameLength)
+        let end = scheduledFrames
+        if offline {
+            // The player node never reports .dataPlayedBack offline; `render` releases the buffer once its frames were rendered.
+            offlineDone.append((end, gen, endsSlot))
+            player.scheduleBuffer(buffer)
+            return
+        }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self else { return }
             self.queue.async { self.bufferDone(generation: gen, endsSlot: endsSlot) }
+        }
+    }
+
+    private func releaseRenderedBuffers() {
+        guard let t = player.lastRenderTime, let pt = player.playerTime(forNodeTime: t), pt.isSampleTimeValid else { return }
+        while let first = offlineDone.first, first.end <= pt.sampleTime {
+            offlineDone.removeFirst()
+            bufferDone(generation: first.generation, endsSlot: first.endsSlot)
         }
     }
 
