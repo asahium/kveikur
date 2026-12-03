@@ -176,7 +176,7 @@ enum Colormap {
 
 /// ITU-R BS.1770-4 / EBU R128 integrated loudness: K-weighting, 400 ms blocks with 75 % overlap,
 /// absolute gate at -70 LUFS and relative gate 10 LU below the ungated mean.
-final class LoudnessMeter {
+public final class LoudnessMeter {
     private struct Biquad {
         var b0, b1, b2, a1, a2: Double
         var z1 = 0.0, z2 = 0.0
@@ -196,7 +196,8 @@ final class LoudnessMeter {
     private var subBlockSum: [Double]
     private var subBlocks: [Double] = []
 
-    init(sampleRate rate: Double, channels: Int) {
+    /// Channels beyond the second are ignored (no surround weighting).
+    public init(sampleRate rate: Double, channels: Int) {
         self.channels = min(channels, 2)
         subBlockFrames = Int(rate * 0.1)
         subBlockSum = [Double](repeating: 0, count: max(1, min(channels, 2)))
@@ -218,7 +219,7 @@ final class LoudnessMeter {
         highpass = Array(repeating: h, count: max(1, self.channels))
     }
 
-    func process(_ data: UnsafePointer<UnsafeMutablePointer<Float>>, frames: Int) {
+    public func process(_ data: UnsafePointer<UnsafeMutablePointer<Float>>, frames: Int) {
         for i in 0..<frames {
             for c in 0..<channels {
                 let y = highpass[c].run(shelf[c].run(Double(data[c][i])))
@@ -234,13 +235,24 @@ final class LoudnessMeter {
         }
     }
 
-    func integrated() -> Float? {
-        guard subBlocks.count >= 4 else { return nil }
+    public func integrated() -> Float? {
+        Self.integrated(blockPowers: blockPowers())
+    }
+
+    /// Mean-square power of every 400 ms block (75 % overlap), summed over channels, before gating.
+    /// Blocks of several tracks can be concatenated and passed to `integrated(blockPowers:)` for album loudness.
+    public func blockPowers() -> [Double] {
+        guard subBlocks.count >= 4 else { return [] }
         var blocks: [Double] = []
         blocks.reserveCapacity(subBlocks.count)
         for i in 3..<subBlocks.count {
             blocks.append((subBlocks[i] + subBlocks[i - 1] + subBlocks[i - 2] + subBlocks[i - 3]) / 4)
         }
+        return blocks
+    }
+
+    /// Gated loudness in LUFS of block powers: absolute gate at -70 LUFS, relative gate 10 LU below the mean of what passed.
+    public static func integrated(blockPowers blocks: [Double]) -> Float? {
         func lufs(_ p: Double) -> Double { -0.691 + 10 * log10(max(p, 1e-15)) }
         let absGated = blocks.filter { lufs($0) > -70 }
         guard !absGated.isEmpty else { return nil }
