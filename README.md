@@ -20,16 +20,16 @@ Hold `⌘` for a moment to see every shortcut.
 
 ## Resource use
 
-Measured with `Tools/kveikur-bench energy --auto` on a MacBook Pro (M1 Max, macOS 27.2) on 3 December 2026: 45 s per state, an 11.8k-track library, about 92 MB of memory.
+Measured with `Tools/kveikur-bench energy --auto` on a MacBook Pro (M1 Max, macOS 27.2) on 3 December 2026 (after the visible-window fixes): 45 s per state, an 11.8k-track library, about 92 MB of memory.
 
 | State | CPU | Wake-ups/s | Energy |
 | --- | --- | --- | --- |
-| Paused | 0.05% | 1.2 | 0.02 mW |
-| Playing, window hidden | 1.7% | 3.2 | 1.7 mW |
-| Playing, window visible | 13.3% | 23.6 | 29 mW |
-| Paused, Sync on | 0.08% | 1.1 | 0.10 mW |
+| Paused | 0.07% | 1.2 | 0.02 mW |
+| Playing, window hidden | 1.7% | 2.4 | 1.2 mW |
+| Playing, window visible | 2.7% | 4.1 | 3.2 mW |
+| Paused, Sync on | 0.08% | 1.2 | 0.06 mW |
 
-Drawing the window, not decoding, is most of the cost of playback; cutting it is the first item in [ROADMAP.md](ROADMAP.md).
+Playing with the window visible used to cost 13.3% CPU and 29 mW: the hidden karaoke overlay redrew on every clock tick and the clock ran at 10 Hz. Both are fixed.
 
 ## Install
 

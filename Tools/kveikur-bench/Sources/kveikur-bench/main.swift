@@ -9,11 +9,13 @@ usage: kveikur-bench core [--check]
        kveikur-bench energy [--seconds N] [--label NAME]
        kveikur-bench energy --guided [--seconds N]
        kveikur-bench energy --auto [--seconds N]
+       kveikur-bench profile [--seconds N]
 
 core     synthetic benchmarks of the core (10k plays, 20k tracks, 10k files); --check exits 1 over budget
 energy   CPU, wake-ups and energy of the running Kveikur from the kernel's per-process counters
          --guided  asks you to switch states; --auto quits and relaunches Kveikur and switches them itself
          (backs up and restores its preferences). Results go to ~/Library/Logs/Kveikur/energy.csv.
+profile  relaunches Kveikur like --auto, plays with the window visible and saves a `sample` call-tree report
 """
 
 var args = Array(CommandLine.arguments.dropFirst())
@@ -34,6 +36,8 @@ case "energy":
     } else {
         exit(Energy.measure(seconds: seconds, label: option("--label") ?? "current") != nil ? 0 : 1)
     }
+case "profile":
+    exit(Energy.profile(seconds: option("--seconds").flatMap(Double.init) ?? 15) ? 0 : 1)
 default:
     print(usage)
     exit(args.isEmpty ? 1 : 0)
@@ -213,20 +217,35 @@ enum Energy {
         Thread.sleep(forTimeInterval: paused ? 25 : 8)
     }
 
-    static func auto(seconds: Double) -> Bool {
+    /// Plays with the window visible and writes a `sample` report next to energy.csv.
+    static func profile(seconds: Double) -> Bool {
+        session { appURL in
+            guard launch(appURL) else { return false }
+            Thread.sleep(forTimeInterval: 30)
+            guard play(), let pid = app?.processIdentifier else { return false }
+            let report = csv.deletingLastPathComponent().appendingPathComponent("profile-\(Int(Date().timeIntervalSince1970)).txt")
+            let ok = shell("/usr/bin/sample", "\(pid)", "\(Int(seconds))", "-mayDie", "-file", report.path)
+            _ = measure(seconds: seconds, label: "profile-playing")
+            send("playPause")
+            print("Sample report: \(report.path)")
+            return ok
+        }
+    }
+
+    /// Quits Kveikur, backs up its preferences, runs `body`, then restores them exactly and relaunches it normally.
+    /// Refuses while any audio plays: it quits Kveikur and plays and pauses on its own.
+    static func session(_ body: (URL) -> Bool) -> Bool {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             fputs("Kveikur is not installed\n", stderr)
             return false
         }
-        // It quits Kveikur and plays and pauses on its own: never while someone is listening.
         guard !outputRunning() else {
-            fputs("Audio is playing; --auto would interrupt it. Pause everything and run again.\n", stderr)
+            fputs("Audio is playing; this would interrupt it. Pause everything and run again.\n", stderr)
             return false
         }
         setvbuf(stdout, nil, _IOLBF, 0)
         let backup = FileManager.default.temporaryDirectory.appendingPathComponent("kveikur-prefs-\(UUID()).plist")
         guard shell("/usr/bin/defaults", "export", bundleID, backup.path) else { return false }
-        print("Preferences backed up to \(backup.path)")
         let syncFolder = DeviceSync.defaultFolder
         let hadSyncFolder = syncFolder.map { FileManager.default.fileExists(atPath: $0.path) } ?? true
         defer {
@@ -236,31 +255,39 @@ enum Energy {
             _ = shell("/usr/bin/defaults", "import", bundleID, backup.path)
             if !hadSyncFolder, let syncFolder { try? FileManager.default.removeItem(at: syncFolder) }
             _ = shell("/usr/bin/open", "-a", appURL.path)
-            print("Preferences restored, Kveikur relaunched normally. Saved to \(csv.path)")
+            print("Preferences restored, Kveikur relaunched normally.")
         }
-        var ok = true
         quit()
         _ = shell("/usr/bin/defaults", "write", bundleID, "syncEnabled", "-bool", "false")
-        guard launch(appURL) else { return false }
-        print("Letting the launch scan finish…")
-        Thread.sleep(forTimeInterval: 45)
-        ok = ok && measure(seconds: seconds, label: "paused") != nil
-        guard play() else { return false }
-        ok = ok && measure(seconds: seconds, label: "playing") != nil
-        app?.hide(); Thread.sleep(forTimeInterval: 3)
-        ok = ok && measure(seconds: seconds, label: "playing-hidden") != nil
-        app?.unhide(); app?.activate()
-        send("playPause"); settle(paused: true)
-        ok = ok && measure(seconds: seconds, label: "paused-after-play") != nil
+        return body(appURL)
+    }
 
-        quit()
-        _ = shell("/usr/bin/defaults", "write", bundleID, "syncEnabled", "-bool", "true")
-        guard launch(appURL) else { return false }
-        Thread.sleep(forTimeInterval: 45)
-        ok = ok && measure(seconds: seconds, label: "paused-sync") != nil
-        guard play() else { return false }
-        ok = ok && measure(seconds: seconds, label: "playing-sync") != nil
-        send("playPause")
+    static func auto(seconds: Double) -> Bool {
+        let ok = session { appURL in
+            var ok = true
+            guard launch(appURL) else { return false }
+            print("Letting the launch scan finish…")
+            Thread.sleep(forTimeInterval: 45)
+            ok = ok && measure(seconds: seconds, label: "paused") != nil
+            guard play() else { return false }
+            ok = ok && measure(seconds: seconds, label: "playing") != nil
+            app?.hide(); Thread.sleep(forTimeInterval: 3)
+            ok = ok && measure(seconds: seconds, label: "playing-hidden") != nil
+            app?.unhide(); app?.activate()
+            send("playPause"); settle(paused: true)
+            ok = ok && measure(seconds: seconds, label: "paused-after-play") != nil
+
+            quit()
+            _ = shell("/usr/bin/defaults", "write", bundleID, "syncEnabled", "-bool", "true")
+            guard launch(appURL) else { return false }
+            Thread.sleep(forTimeInterval: 45)
+            ok = ok && measure(seconds: seconds, label: "paused-sync") != nil
+            guard play() else { return false }
+            ok = ok && measure(seconds: seconds, label: "playing-sync") != nil
+            send("playPause")
+            return ok
+        }
+        print("Saved to \(csv.path)")
         return ok
     }
 

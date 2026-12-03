@@ -283,6 +283,8 @@ struct LyricsTab: View {
                 if let l = model.lyrics { lines(l) }
             }
         }
+        .onAppear { player.setClockDemand("lyrics", 0.1) }
+        .onDisappear { player.setClockDemand("lyrics", nil) }
     }
 
     @ViewBuilder

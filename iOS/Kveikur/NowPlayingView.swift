@@ -296,6 +296,8 @@ private struct LyricsTab: View {
             }
         }
         .task(id: player.currentURL) { await lyrics.load(player.currentURL) }
+        .onAppear { player.setClockDemand("lyrics", 0.1) }
+        .onDisappear { player.setClockDemand("lyrics", nil) }
     }
 
     private func lines(_ l: Lyrics) -> some View {

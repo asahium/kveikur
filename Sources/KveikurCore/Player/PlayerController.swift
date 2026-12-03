@@ -87,6 +87,7 @@ public final class PlayerController: ObservableObject, PlaybackEngineDelegate {
     private var order: [Int] = []
     private var orderPos = 0
     private var ticker: Timer?
+    private var clockDemands: [String: TimeInterval] = [:]
     @Published public private(set) var sleep: SleepTimer = .off
     private var sleepTimer: Timer?
     /// Nothing on screen reads `clock` (iOS app in the background): skip the 10 Hz ticks while playing.
@@ -367,6 +368,7 @@ public final class PlayerController: ObservableObject, PlaybackEngineDelegate {
         }
         engine.seek(to: target)
         clock.time = target
+        restartTicker()
         updateNowPlaying()
     }
 
@@ -556,15 +558,37 @@ public final class PlayerController: ObservableObject, PlaybackEngineDelegate {
 
     // MARK: Clock
 
+    /// Views that need the position more often than once a second (word-synced lyrics) ask for it while shown.
+    /// The ticker runs at the fastest rate asked for; a once-a-second clock costs a tenth of the old 10 Hz one.
+    public func setClockDemand(_ key: String, _ interval: TimeInterval?) {
+        let before = clockInterval
+        clockDemands[key] = interval
+        if clockInterval != before { restartTicker() }
+    }
+
+    var clockInterval: TimeInterval { min(1, clockDemands.values.min() ?? 1) }
+
     private func startTicker() {
         guard ticker == nil, !clockSuspended else { return }
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        let interval = clockInterval
+        // Once a second, ticks land just after whole seconds of the track, so the time shown changes on time.
+        let now = engine.currentTime
+        let delay = interval >= 1 ? floor(now) + 1 - now + 0.01 : interval
+        let timer = Timer(fire: Date().addingTimeInterval(delay), interval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.clock.time = self.engine.currentTime
             }
         }
-        ticker?.tolerance = 0.02
+        timer.tolerance = interval >= 1 ? 0.05 : 0.02
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+
+    private func restartTicker() {
+        guard ticker != nil else { return }
+        stopTicker()
+        startTicker()
     }
 
     private func stopTicker() {
