@@ -18,12 +18,13 @@ final class KaraokeOverlay: NSHostingView<KaraokeView> {
     @MainActor required init(rootView: KaraokeView) { fatalError() }
     required init?(coder: NSCoder) { fatalError() }
 
-    var isShown: Bool { !isHidden }
+    var isShown: Bool { visibility.shown }
 
     func toggle() { isShown ? hide() : show() }
 
     func show() {
-        guard isHidden else { return }
+        // Checks `shown`, not `isHidden`, so ⌘L during the fade-out brings it back.
+        guard !visibility.shown else { return }
         visibility.mounted = true
         isHidden = false
         visibility.shown = true
@@ -34,7 +35,7 @@ final class KaraokeOverlay: NSHostingView<KaraokeView> {
     }
 
     func hide() {
-        guard !isHidden else { return }
+        guard visibility.shown else { return }
         visibility.shown = false
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
