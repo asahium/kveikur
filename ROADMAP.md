@@ -196,7 +196,7 @@ Each one is off by default and follows the guidelines: the folders are the libra
   - runs when idle, on mains power only, rate-limited and resumable;
   - writes into the lyrics cache, never into music folders.
   Word timing (Demucs + MMS) stays in `Tools/`. Needs `kveikur-bench energy` numbers before it ships. Small to medium.
-- **Rule-based smart playlists:** queries over the local index (`genre:jazz year<1980 rating>=8 liked`) saved as smart lists next to the built-in ones. Medium.
+- **Rule-based smart playlists:** a saved `LibraryQuery` (`g:jazz y:<1980 r:>=8 is:liked`), listed next to the built-in smart lists. The query language, its matcher and the `:add`/`:pl` commands exist already, so what is left is saving, listing and refreshing. Small to medium.
 - **Playlist folders:** a slash in a playlist name (`Rock/80s/Mix`), or real subfolders of the playlists folder, shown as columns. Small.
 - **Auto DJ when the queue ends:** stop, a random album, or a similar album. Similarity comes from local data: artist, genre, era, history, ratings. Whole albums in order, so they stay gapless. Medium.
 - **Playback reporting to the server:** Subsonic `scrobble` and OpenSubsonic playback reporting, with Phase 5.

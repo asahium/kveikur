@@ -242,6 +242,16 @@ public final class LibraryStore: @unchecked Sendable {
         }
     }
 
+    /// Plays per path, for queries such as `plays:0`.
+    public func playCounts() -> [String: Int] {
+        locked {
+            guard let s = try? db.prepare("SELECT path, COUNT(*) FROM plays GROUP BY path") else { return [:] }
+            var out: [String: Int] = [:]
+            while s.step() { if let p = s.string(0) { out[p.pathKey, default: 0] += s.int(1) ?? 0 } }
+            return out
+        }
+    }
+
     public func trackCount() -> Int {
         locked {
             guard let s = try? db.prepare("SELECT COUNT(*) FROM tracks"), s.step() else { return 0 }

@@ -15,8 +15,9 @@ What it does:
 - **History.** Plays are stored locally. You get statistics, Most/Recently Played playlists, and scrobbling to Last.fm and ListenBrainz.
 - **Sync with other devices.** One switch in Settings hands the queue and position between the Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Music folders can differ between devices: tracks are found by path, by the same path inside a library folder, then by tags. Playback does not start if the track is not on the receiving device.
 - **Restores state.** On launch the folder, cursor, queue and position come back.
+- **Queries.** Track search (`s`) takes filters: `a:metallica y:1983-1991 -g:live is:lossless plays:0`. `⌥⏎` queues every match, `⌥⌘⏎` adds them all to a playlist. The command line (`:`) runs a query directly, cmus-style: `add a:metallica`, `next g:jazz`, `play y:<1970`, `pl Thrash a:metallica`. Matches play in album order, so albums stay whole and gapless.
 
-Hold `⌘` for a moment to see every shortcut.
+Hold `⌘` for a moment to see every shortcut. Hold it inside `s` or `:` to see the query syntax.
 
 ## Resource use
 

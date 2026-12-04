@@ -336,7 +336,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         if let path = ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT"] {
             let actions = (ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT_ACTIONS"] ?? "")
                 .split(separator: ",").compactMap { Command(rawValue: String($0)) }
-            if ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT_SHORTCUTS"] != nil { shortcutOverlay.show() }
+            if let page = ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT_SHORTCUTS"] { shortcutOverlay.show(page == "query" ? .query : .keys) }
             for (i, c) in actions.enumerated() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1 + Double(i) * Double(ProcessInfo.processInfo.environment["KVEIKUR_SNAPSHOT_STEP"] ?? "0.4")!) { [weak self] in self?.perform(c) }
             }
@@ -450,8 +450,12 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         }
 
         commandHold.onHold = { [weak self] in
-            guard let self, self.view.window?.isKeyWindow == true, !self.palette.isOpen else { return }
-            self.shortcutOverlay.show()
+            guard let self, self.view.window?.isKeyWindow == true else { return }
+            if !self.palette.isOpen {
+                self.shortcutOverlay.show(.keys)
+            } else if self.palette.takesQueries {
+                self.shortcutOverlay.show(.query)
+            }
         }
         commandHold.onRelease = { [weak self] in self?.shortcutOverlay.hide() }
         for name in [NSWindow.didResignKeyNotification, NSApplication.didResignActiveNotification] {
@@ -918,8 +922,14 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         }
     }
 
+    private func querySource() -> LazyQuerySource {
+        let library = app.library, state = app.sharedState.store.snapshot()
+        return LazyQuerySource { QuerySource.load(library: library, state: state) }
+    }
+
     private func openTrackSearch() {
         let library = app.library
+        let source = querySource()
         Task { [weak self] in
             guard let self else { return }
             let items = await Task.detached(priority: .userInitiated) { () -> [PaletteItem] in
@@ -930,11 +940,17 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
                     let folder = ((r.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
                     return PaletteItem(title: title, subtitle: sub.isEmpty ? folder : sub, detail: "",
                                        payload: .track(URL(fileURLWithPath: r.path)),
-                                       key: "\(title) \(r.artist ?? "") \(r.album ?? "") \(folder)")
+                                       key: QuerySource.key(title: title, artist: r.artist, album: r.album, path: r.path))
                 }
             }.value
             palette.onSubmit = { [weak self] item, flags in
-                guard let self, case .track(let u) = item.payload else { return }
+                guard let self else { return }
+                if flags.contains(.option) {
+                    let verb: LibraryCommand.Verb = flags.contains(.command) ? .playlist : flags.contains(.shift) ? .play : .add
+                    self.runOnMatches(LibraryQuery(self.palette.text), fuzzyWords: true, verb: verb, playlist: nil, source: source)
+                    return
+                }
+                guard case .track(let u) = item.payload else { return }
                 if flags.contains(.command) {
                     self.app.player.enqueue([u])
                 } else if flags.contains(.shift) {
@@ -943,19 +959,91 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
                     self.browser.reveal(u)
                 }
             }
-            palette.open(.list(prompt: "Search tracks  ·  ⏎ reveal  ⇧⏎ play  ⌘⏎ queue", items: items), in: view.window)
+            palette.open(.query(prompt: "Search tracks  ·  ⏎ reveal  ⇧⏎ play  ⌘⏎ queue  ·  ⌥⏎ all to queue  ⌥⌘⏎ all to playlist",
+                                placeholder: "Title, artist, album… or filters: a:metallica y:<1990  ·  hold ⌘ for syntax",
+                                items: items,
+                                resolve: { text in
+                                    let q = LibraryQuery(text)
+                                    return q.hasFilters ? source.get().searchResults(q) : nil
+                                }), in: view.window)
         }
     }
 
     private func openCommandPalette() {
-        let items = Command.allCases.filter { $0 != .escape && $0 != .palette }.map { c in
+        let commands = Command.allCases.filter { $0 != .escape && $0 != .palette }.map { c in
             PaletteItem(title: c.title, subtitle: "", detail: Keymap.keys(for: c).prefix(3).joined(separator: "  "),
                         payload: .command(c.rawValue), key: c.title)
         }
-        palette.onSubmit = { [weak self] item, _ in
-            if case .command(let raw) = item.payload, let c = Command(rawValue: raw) { self?.perform(c) }
+        let verbs = LibraryCommand.Verb.allCases.map { v in
+            PaletteItem(title: v.usage, subtitle: v.summary, detail: ":" + v.keys[0],
+                        payload: .fill(v.keys[0] + " "), key: "\(v.usage) \(v.summary)")
         }
-        palette.open(.list(prompt: "Commands and keys", items: items), in: view.window)
+        let source = querySource()
+        let playlists = app.playlists.playlists().map { $0.deletingPathExtension().lastPathComponent }
+        palette.onSubmit = { [weak self] item, _ in
+            guard let self else { return }
+            switch item.payload {
+            case .command(let raw):
+                if let c = Command(rawValue: raw) { self.perform(c) }
+            case .run(let line):
+                guard let c = LibraryCommand.parse(line) else { return }
+                self.runOnMatches(c.query, fuzzyWords: false, verb: c.verb, playlist: c.playlist, source: source)
+            case .track(let u):
+                self.browser.reveal(u)
+            default:
+                break
+            }
+        }
+        palette.open(.query(prompt: "Commands and keys  ·  add / next / play / pl run on a query",
+                            placeholder: "Command, or add a:metallica  ·  hold ⌘ for syntax",
+                            items: verbs + commands,
+                            resolve: { line in
+                                guard let c = LibraryCommand.parse(line) else { return nil }
+                                let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
+                                let titled = c.query.hasFilters ? [] : commands.filter { commandTitleMatches($0.title, words: words) }
+                                var out = source.get().commandResults(c, line: line, playlists: playlists)
+                                out.items = titled + out.items
+                                return out
+                            }), in: view.window)
+    }
+
+    /// Runs a query over the whole library: queue, play next, replace the queue, or add to a playlist
+    /// (`playlist` nil asks which one).
+    private func runOnMatches(_ q: LibraryQuery, fuzzyWords: Bool, verb: LibraryCommand.Verb, playlist: String?,
+                              source: LazyQuerySource) {
+        guard !q.isEmpty, q.problems.isEmpty else { return }
+        Task {
+            let tracks = await Task.detached(priority: .userInitiated) { source.get().tracks(q, fuzzyWords: fuzzyWords) }.value
+            guard !tracks.isEmpty else { return }
+            let urls = tracks.map(\.url)
+            switch verb {
+            case .add: app.player.enqueue(urls)
+            case .next: app.player.playNext(urls)
+            case .play: app.player.play(urls)
+            case .playlist:
+                let entries = playlistEntries(tracks)
+                guard let name = playlist else {
+                    openPlaylistPicker(prompt: "Add \(QuerySource.count(tracks.count, "track")) to playlist",
+                                       entries: { entries }, done: {})
+                    return
+                }
+                let existing = app.playlists.playlists().first {
+                    $0.deletingPathExtension().lastPathComponent.compare(name, options: .caseInsensitive) == .orderedSame
+                }
+                let target: URL?
+                if let existing {
+                    try? app.playlists.append(entries, to: existing)
+                    target = existing
+                } else {
+                    target = try? app.playlists.create(named: name, with: entries)
+                }
+                if let target {
+                    app.sharedState.publishPlaylist(target)
+                    browser.invalidate(.playlist(target))
+                }
+                browser.invalidate(.playlists)
+            }
+        }
     }
 
     private func openQueue() {
@@ -978,6 +1066,16 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
 
     private func openPlaylistPicker() {
         let targets = browser.targets()
+        openPlaylistPicker(prompt: "Add \(targets.count) item(s) to playlist",
+                           entries: { [weak self] in
+                               guard let self else { return [] }
+                               return self.playlistEntries(await self.browser.tracks(for: targets))
+                           },
+                           done: { [weak self] in self?.browser.clearMarks() })
+    }
+
+    private func openPlaylistPicker(prompt: String, entries: @escaping @MainActor () async -> [PlaylistEntry],
+                                    done: @escaping @MainActor () -> Void) {
         var items = [PaletteItem(title: "New playlist…", subtitle: "", detail: "gn", payload: .newPlaylist, key: "new playlist")]
         items += app.playlists.playlists().map {
             PaletteItem(title: $0.deletingPathExtension().lastPathComponent, subtitle: "", detail: "",
@@ -987,33 +1085,39 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             guard let self else { return }
             switch item.payload {
             case .newPlaylist:
-                DispatchQueue.main.async { self.promptNewPlaylist(with: targets) }
+                DispatchQueue.main.async { self.promptNewPlaylist(entries: entries, done: done) }
             case .playlist(let u):
                 Task {
-                    let urls = await self.browser.tracks(for: targets)
-                    try? self.app.playlists.append(self.playlistEntries(urls), to: u)
+                    try? self.app.playlists.append(await entries(), to: u)
                     self.app.sharedState.publishPlaylist(u)
                     self.browser.invalidate(.playlist(u))
                     self.browser.invalidate(.playlists)
-                    self.browser.clearMarks()
+                    done()
                 }
             default:
                 break
             }
         }
-        palette.open(.list(prompt: "Add \(targets.count) item(s) to playlist", items: items), in: view.window)
+        palette.open(.list(prompt: prompt, items: items), in: view.window)
     }
 
     private func promptNewPlaylist(with targets: [Entry]) {
+        promptNewPlaylist(entries: { [weak self] in
+                              guard let self else { return [] }
+                              return self.playlistEntries(await self.browser.tracks(for: targets))
+                          },
+                          done: { [weak self] in self?.browser.clearMarks() })
+    }
+
+    private func promptNewPlaylist(entries: @escaping @MainActor () async -> [PlaylistEntry], done: @escaping @MainActor () -> Void) {
         palette.onPromptSubmit = { [weak self] name in
             guard let self, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
             Task {
-                let urls = await self.browser.tracks(for: targets)
-                if let playlist = try? self.app.playlists.create(named: name, with: self.playlistEntries(urls)) {
+                if let playlist = try? self.app.playlists.create(named: name, with: await entries()) {
                     self.app.sharedState.publishPlaylist(playlist)
                 }
                 self.browser.invalidate(.playlists)
-                self.browser.clearMarks()
+                done()
             }
         }
         palette.open(.prompt(prompt: "New playlist name", initial: ""), in: view.window)
@@ -1024,6 +1128,13 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         Task {
             guard let metadata = await app.metadata.metadata(for: url) else { return }
             app.sharedState.toggleLike(metadata)
+        }
+    }
+
+    private func playlistEntries(_ tracks: [TrackMetadata]) -> [PlaylistEntry] {
+        tracks.map { m in
+            let title = [m.artist, m.title].compactMap { $0 }.joined(separator: " - ")
+            return PlaylistEntry(url: m.url, title: title.isEmpty ? nil : title, duration: Int(m.duration))
         }
     }
 
