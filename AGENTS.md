@@ -6,7 +6,7 @@ Kveikur is a native macOS music player for music kept in folders (yazi-style col
 
 | Path | What |
 | --- | --- |
-| `Sources/KveikurCore` | Shared library (macOS + iOS): `Audio` (decoders, engine, DSP, ReplayGain), `Player`, `Library` (scanner, SQLite index, CUE, duplicates, discography, history), `Metadata` (tag read/write, artwork), `Lyrics` (formats, providers), `Scrobble`, `Playlists`, `Search`, `Analysis`. |
+| `Sources/KveikurCore` | Shared library (macOS + iOS): `Audio` (decoders, engine, DSP, ReplayGain), `Player`, `Library` (scanner, SQLite index, CUE, duplicates, discography, history), `Metadata` (tag read/write, artwork), `Lyrics` (formats, providers), `Scrobble`, `Playlists`, `Search` (fuzzy matcher, `LibraryQuery` filters and `:add`-style commands), `Analysis`. |
 | `Sources/Kveikur` | macOS app (AppKit + SwiftUI): `Browser` (columns, keymap, file actions), `Inspector` (info/lyrics/queue/analysis/output tabs), `Views` (settings, karaoke, stats, EQ, tag editor, duplicates, missing albums). |
 | `iOS/` | iPhone app, generated with xcodegen from `iOS/project.yml`; depends on `KveikurCore` from the root package. |
 | `Tests/KveikurCoreTests` | XCTest for the core. |
@@ -53,7 +53,7 @@ All under `~/Library/Application Support/Kveikur/` unless noted.
 
 ## Debug hooks
 
-- macOS screenshots: `KVEIKUR_SNAPSHOT=1` with `KVEIKUR_SNAPSHOT_FILE`, `_WINDOW`, `_SIZE=WxH`, `_DELAY` (default 2 s), `_ACTIONS` (comma-separated `Command` raw values), `_STEP`, `_SHORTCUTS`. The capture goes through the window server, so the app must be visible.
+- macOS screenshots: `KVEIKUR_SNAPSHOT=1` with `KVEIKUR_SNAPSHOT_FILE`, `_WINDOW`, `_SIZE=WxH`, `_DELAY` (default 2 s), `_ACTIONS` (comma-separated `Command` raw values), `_STEP`, `_SHORTCUTS` (`=query` shows the query syntax page). The capture goes through the window server, so the app must be visible.
 - macOS remote commands: launched with `KVEIKUR_COMMANDS=1` (`open -a Kveikur --env KVEIKUR_COMMANDS=1`), the app performs `Command` raw values posted as the object of the distributed notification `dev.kveikur.command`. `Tools/kveikur-bench` uses it to switch states for energy runs.
 - iOS simulator: `SIMCTL_CHILD_KVEIKUR_SHEET=playing|lyrics|queue|info|settings|stats`, `SIMCTL_CHILD_KVEIKUR_OPEN=<folder under Documents>`, `SIMCTL_CHILD_KVEIKUR_PLAY=1`.
 

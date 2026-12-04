@@ -9,6 +9,9 @@ struct PaletteItem: Sendable {
         case queueIndex(Int)
         case playlist(URL)
         case newPlaylist
+        /// Puts the text into the field instead of submitting (hints, verb templates).
+        case fill(String)
+        case run(String)
     }
 
     var title: String
@@ -19,8 +22,15 @@ struct PaletteItem: Sendable {
     var key: String
 }
 
+struct PaletteResults: Sendable {
+    var items: [PaletteItem]
+    var total: Int
+}
+
 enum PaletteMode {
     case list(prompt: String, items: [PaletteItem])
+    /// Takes library queries: `resolve` runs off the main thread for each edit; nil falls back to fuzzy-ranking `items`.
+    case query(prompt: String, placeholder: String, items: [PaletteItem], resolve: @Sendable (String) -> PaletteResults?)
     case prompt(prompt: String, initial: String)
 }
 
@@ -39,6 +49,10 @@ final class PaletteController: NSObject, NSTextFieldDelegate, NSTableViewDataSou
     private var results: [PaletteItem] = []
     private var generation = 0
     private var isPrompt = false
+    private var resolve: (@Sendable (String) -> PaletteResults?)?
+    /// Open on a mode that takes library queries, so holding ⌘ shows their syntax.
+    private(set) var takesQueries = false
+    var text: String { field.stringValue }
     private let searchQueue = DispatchQueue(label: "kveikur.palette", qos: .userInitiated)
 
     var onSubmit: ((PaletteItem, NSEvent.ModifierFlags) -> Void)?
@@ -114,7 +128,16 @@ final class PaletteController: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         isOpen = true
         view.isHidden = false
         generation += 1
+        resolve = nil
+        takesQueries = false
+        field.placeholderString = "Type to search…"
         switch mode {
+        case .query(let prompt, let placeholder, let items, let resolve):
+            open(.list(prompt: prompt, items: items), in: window)
+            self.resolve = resolve
+            takesQueries = true
+            field.placeholderString = placeholder
+            return
         case .list(let prompt, let items):
             isPrompt = false
             promptLabel.stringValue = prompt.uppercased()
@@ -151,6 +174,11 @@ final class PaletteController: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         isOpen = false
         view.isHidden = true
         index = nil
+        resolve = nil
+        takesQueries = false
+        // Handlers capture their sources (the query index holds every track); drop them with the palette.
+        onSubmit = nil
+        onPromptSubmit = nil
         results = []
         table.reloadData()
         generation += 1
@@ -161,13 +189,19 @@ final class PaletteController: NSObject, NSTextFieldDelegate, NSTableViewDataSou
         guard let idx = index else { return }
         generation += 1
         let gen = generation
+        let resolve = resolve
         searchQueue.async {
-            let hits = idx.search(q, limit: 300).map(\.item)
-            let total = q.isEmpty ? idx.items.count : hits.count
+            let out: PaletteResults
+            if let r = resolve?(q) {
+                out = r
+            } else {
+                let hits = idx.search(q, limit: 300).map(\.item)
+                out = PaletteResults(items: hits, total: q.isEmpty ? idx.items.count : hits.count)
+            }
             DispatchQueue.main.async {
                 guard gen == self.generation else { return }
-                self.results = hits
-                self.countLabel.stringValue = "\(total)"
+                self.results = out.items
+                self.countLabel.stringValue = "\(out.total)"
                 self.table.reloadData()
                 self.selectRow(0)
             }
@@ -183,16 +217,24 @@ final class PaletteController: NSObject, NSTextFieldDelegate, NSTableViewDataSou
 
     private func submit(modifiers: NSEvent.ModifierFlags) {
         if isPrompt {
-            let text = field.stringValue
+            let text = field.stringValue, handler = onPromptSubmit
             close()
-            onPromptSubmit?(text)
+            handler?(text)
             return
         }
         let row = table.selectedRow
         guard results.indices.contains(row) else { return }
         let item = results[row]
+        if case .fill(let text) = item.payload {
+            guard text != field.stringValue else { return }
+            field.stringValue = text
+            field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            search(text)
+            return
+        }
+        let handler = onSubmit
         close()
-        onSubmit?(item, modifiers)
+        handler?(item, modifiers)
     }
 
     @objc private func doubleClicked() {

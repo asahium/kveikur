@@ -104,4 +104,16 @@ public struct FuzzyIndex<Item: Sendable>: Sendable {
         hits.sort { $0.1 != $1.1 ? $0.1 > $1.1 : haystacks[$0.0].count < haystacks[$1.0].count }
         return hits.prefix(limit).map { (items[$0.0], $0.1) }
     }
+
+    /// Ranked indices of hits among `candidates`; every hit when `limit` is nil.
+    public func rank(_ query: String, among candidates: [Int], limit: Int? = nil) -> [Int] {
+        let m = FuzzyMatcher(query)
+        if m.isEmpty { return limit.map { Array(candidates.prefix($0)) } ?? candidates }
+        var hits: [(Int, Int)] = []
+        for i in candidates {
+            if let s = m.score(haystacks[i]) { hits.append((i, s)) }
+        }
+        hits.sort { $0.1 != $1.1 ? $0.1 > $1.1 : haystacks[$0.0].count < haystacks[$1.0].count }
+        return (limit.map { Array(hits.prefix($0)) } ?? hits).map(\.0)
+    }
 }
