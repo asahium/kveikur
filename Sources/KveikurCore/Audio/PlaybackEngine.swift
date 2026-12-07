@@ -169,7 +169,7 @@ public final class PlaybackEngine: @unchecked Sendable {
             if self.connectedFormat == nil || !self.engine.isRunning {
                 self.rebuild(at: self.snapshot.pausedTime)
             } else {
-                self.player.play()
+                self.playIfRunning()
                 self.updateSnapshot { $0.playing = true }
             }
         }
@@ -472,6 +472,14 @@ public final class PlaybackEngine: @unchecked Sendable {
     /// Tests only: waits for the engine queue's pending work.
     func drain() { queue.sync {} }
 
+    /// `AVAudioPlayerNode.play()` raises an Objective-C exception, which aborts the app, when the engine is not running.
+    /// The device can go away between `engine.start()` and here (a DarkWake with the lid closed, unplugging); the
+    /// configuration change that stopped the engine rebuilds once it is back.
+    private func playIfRunning() {
+        guard engine.isRunning else { return }
+        player.play()
+    }
+
     private func scheduleIdleStop() {
         idleStop?.cancel()
         let gen = generation
@@ -541,7 +549,7 @@ public final class PlaybackEngine: @unchecked Sendable {
         }
         snapshotFromCurrent()
         fill(limit: 1)
-        if autoplay { player.play() } else { scheduleIdleStop() }
+        if autoplay { playIfRunning() } else { scheduleIdleStop() }
         fill()
         publishSignalPath()
         DispatchQueue.main.async { self.delegate?.engine(self, didStart: url) }
@@ -568,7 +576,7 @@ public final class PlaybackEngine: @unchecked Sendable {
         }
         snapshotFromCurrent()
         fill(limit: 1)
-        if wantsPlaying { player.play() } else { scheduleIdleStop() }
+        if wantsPlaying { playIfRunning() } else { scheduleIdleStop() }
         fill()
     }
 

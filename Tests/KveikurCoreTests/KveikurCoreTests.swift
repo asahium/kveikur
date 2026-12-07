@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import AVFAudio
 @testable import KveikurCore
@@ -424,6 +425,20 @@ final class PlayerStateTests: XCTestCase {
         player.seek(by: 5)
         XCTAssertEqual(player.clock.time, 47)
         XCTAssertEqual(player.snapshot().time, 47)
+    }
+
+    func testSleepPauses() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kveikur-sleep-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let player = PlayerController(metadata: MetadataStore(library: try LibraryStore(url: dir.appendingPathComponent("lib.sqlite"))))
+        // Empty, so the engine cannot open it and nothing reaches the speakers.
+        let a = dir.appendingPathComponent("a.wav").path
+        FileManager.default.createFile(atPath: a, contents: Data())
+        player.restore(PlayerSnapshot(queue: [a], index: 0, time: 0, shuffle: false, repeatMode: "off"))
+        player.playPause()
+        XCTAssertTrue(player.isPlaying)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: NSWorkspace.shared)
+        XCTAssertFalse(player.isPlaying)
     }
 }
 
