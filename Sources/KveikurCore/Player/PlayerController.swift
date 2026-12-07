@@ -126,6 +126,14 @@ public final class PlayerController: ObservableObject, PlaybackEngineDelegate {
         AudioHardware.observeDevices { [weak self] in
             MainActor.assumeIsolated { self?.refreshDevices() }
         }
+        // Closing the lid stops the device, and DarkWakes while it is closed would restart playback into it.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isPlaying else { return }
+                self.playPause()
+            }
+        }
         #else
         setupAudioSession()
         #endif
