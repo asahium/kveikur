@@ -107,6 +107,10 @@ final class BrowserModel {
 
     var onChange: ((BrowserChange) -> Void)?
     var cursorEntry: Entry? { visible.indices.contains(cursor) ? visible[cursor] : nil }
+    /// Where the cursor lands when `loc` is entered; the preview column marks it, like yazi.
+    func rememberedIndex(in loc: Location, _ list: [Entry]) -> Int? {
+        cursorMemory[loc].flatMap { id in list.firstIndex { $0.id == id } }
+    }
     var markCount: Int { marks.count + (visualRange?.count ?? 0) }
 
     init(app: AppModel) {
