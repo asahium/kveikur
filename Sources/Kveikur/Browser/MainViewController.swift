@@ -553,7 +553,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         let inFolder = if case .folder = browser.location { true } else { false }
         setPreviewHidden(!browser.visible.contains { $0.isContainer && !(inFolder && $0.kind == .playlist) })
         if case .entries(let loc, let list) = browser.preview {
-            previewCol.set(list, highlight: browser.rememberedIndex(in: loc, list))
+            previewCol.set(list, highlight: browser.rememberedIndex(in: loc, list), fromTop: true)
         } else {
             previewCol.set([], highlight: nil)
         }
