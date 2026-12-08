@@ -131,10 +131,16 @@ final class ColumnController: NSObject, NSTableViewDataSource, NSTableViewDelega
         scroll.borderType = .noBorder
     }
 
-    func set(_ list: [Entry], highlight: Int?) {
+    /// `fromTop` starts a new listing at its first row instead of the scroll offset the previous one was left at.
+    func set(_ list: [Entry], highlight: Int?, fromTop: Bool = false) {
         let changed = list != entries
         entries = list
-        if changed { table.reloadData() } else { refreshVisibleRows() }
+        if changed {
+            table.reloadData()
+            if fromTop { table.scroll(.zero) }
+        } else {
+            refreshVisibleRows()
+        }
         select(highlight)
     }
 
