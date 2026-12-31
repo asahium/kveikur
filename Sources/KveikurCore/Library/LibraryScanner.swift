@@ -9,31 +9,36 @@ public struct ScanProgress: Sendable {
     public var total: Int
 }
 
-/// Incremental scanner: walks roots, reads tags only for new or changed files. Files that are only in iCloud are
-/// left out until they are downloaded; ones indexed before keep their tags.
+/// Incremental scanner: walks roots, reads tags only for new or changed files. Files that are only in iCloud
+/// are never opened: they get the tags another device shared, keep the ones indexed before, or wait for the download.
 /// Scans run one after another; a full scan cancels the ones queued before it.
 public final class LibraryScanner: @unchecked Sendable {
     private let store: LibraryStore
+    private let shared: SharedLibrary?
     private let isDownloaded: @Sendable (URL) -> Bool
     private var task: Task<Void, Never>?
     public var onProgress: (@MainActor (ScanProgress) -> Void)?
     public var onFinished: (@MainActor () -> Void)?
 
-    public init(store: LibraryStore, isDownloaded: @escaping @Sendable (URL) -> Bool = { CloudFile.isDownloaded($0) }) {
+    public init(store: LibraryStore, shared: SharedLibrary? = nil,
+                isDownloaded: @escaping @Sendable (URL) -> Bool = { CloudFile.isDownloaded($0) }) {
         self.store = store
+        self.shared = shared
         self.isDownloaded = isDownloaded
     }
 
     public func scan(roots: [URL]) {
         task?.cancel()
         let store = store
-        let isDownloaded = isDownloaded
+        let shared = shared, isDownloaded = isDownloaded
         let progress = onProgress
         enqueue {
+            shared?.refresh()
             for root in roots {
                 if Task.isCancelled { return }
                 let path = root.standardizedFileURL.path
-                await Self.scanTree(path, root: path, skipKnown: false, store: store, isDownloaded: isDownloaded, progress: progress)
+                await Self.scanTree(path, root: path, skipKnown: false, store: store, shared: shared, isDownloaded: isDownloaded,
+                                    progress: progress)
             }
         }
     }
@@ -43,12 +48,13 @@ public final class LibraryScanner: @unchecked Sendable {
     public func scan(directories: [(dir: String, root: String)]) {
         guard !directories.isEmpty else { return }
         let store = store
-        let isDownloaded = isDownloaded
+        let shared = shared, isDownloaded = isDownloaded
         let progress = onProgress
         enqueue {
             for (dir, root) in directories {
                 if Task.isCancelled { return }
-                await Self.scanTree(dir, root: root, skipKnown: true, store: store, isDownloaded: isDownloaded, progress: progress)
+                await Self.scanTree(dir, root: root, skipKnown: true, store: store, shared: shared, isDownloaded: isDownloaded,
+                                    progress: progress)
             }
         }
     }
@@ -87,7 +93,7 @@ public final class LibraryScanner: @unchecked Sendable {
     }
 
     private static func scanTree(_ top: String, root rootPath: String, skipKnown: Bool, store: LibraryStore,
-                                 isDownloaded: @Sendable (URL) -> Bool,
+                                 shared: SharedLibrary?, isDownloaded: @Sendable (URL) -> Bool,
                                  progress: (@MainActor (ScanProgress) -> Void)?) async {
         // An unmounted volume must not empty the index.
         guard FileManager.default.fileExists(atPath: rootPath) else { return }
@@ -96,6 +102,7 @@ public final class LibraryScanner: @unchecked Sendable {
         let known = skipKnown ? store.folders(under: top) : []
         var existing = store.stamps(underRoot: top)
         var changed: [URL] = []
+        var received: [TrackMetadata] = []
         var folders = Set<String>()
         var skipped = Set<String>()
         var files: [(URL, Double, Int64)] = []
@@ -142,8 +149,13 @@ public final class LibraryScanner: @unchecked Sendable {
         }
         for (url, mtime, size) in files where !hidden.contains(url.path.pathKey) {
             if let old = existing.removeValue(forKey: url.path.pathKey), old.0 == mtime, old.1 == size { continue }
-            if isDownloaded(url) { changed.append(url) }
+            if isDownloaded(url) {
+                changed.append(url)
+            } else if let m = shared?.lookup(url, mtime: mtime, size: size) {
+                received.append(m)
+            }
         }
+        store.upsert(received)
         store.delete(paths: Array(existing.keys))
         if skipKnown {
             let found = Set(folders.map(\.pathKey))

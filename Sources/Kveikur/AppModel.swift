@@ -11,7 +11,8 @@ final class AppModel: ObservableObject {
     let player: PlayerController
     let playlists: PlaylistStore
     let sharedState: SharedStateController
-    let lyrics = LyricsService()
+    let lyrics: LyricsService
+    private let sharedLibrary: SharedLibrary
     let scrobbler: ScrobbleController
     let updater = Updater()
 
@@ -49,8 +50,11 @@ final class AppModel: ObservableObject {
             store = try! LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("kveikur-\(UUID()).sqlite"))
         }
         library = store
-        metadata = MetadataStore(library: store)
-        scanner = LibraryScanner(store: store)
+        let sharedLibrary = SharedLibrary(deviceID: SharedStateController.deviceID())
+        self.sharedLibrary = sharedLibrary
+        metadata = MetadataStore(library: store, shared: sharedLibrary)
+        scanner = LibraryScanner(store: store, shared: sharedLibrary)
+        lyrics = LyricsService(shared: sharedLibrary)
         player = PlayerController(metadata: metadata)
         scrobbler = ScrobbleController(player: player, metadata: metadata)
         scrobbler.openURL = { NSWorkspace.shared.open($0) }
@@ -77,20 +81,54 @@ final class AppModel: ObservableObject {
         scanner.onProgress = { [weak self] p in
             self?.scanStatus = p.running ? "Indexing \(p.processed)/\(p.total)" : ""
         }
-        scanner.onFinished = { [weak self] in self?.onLibraryIndexed?() }
+        scanner.onFinished = { [weak self] in
+            self?.onLibraryIndexed?()
+            self?.shareLibrary()
+        }
         watcher = FolderWatcher { [weak self] paths, lost in
             guard let self else { return }
-            self.onFilesChanged?(paths)
-            self.rescan(changed: lost ? nil : paths)
+            // The sync folder may be inside the library; other devices write to it all the time.
+            let synced = self.sync?.folder?.standardizedFileURL.path
+            let music = paths.filter { p in synced.map { p != $0 && !p.hasPrefix($0 + "/") } ?? true }
+            if music.count < paths.count { self.refreshSharedLibrary() }
+            guard lost || !music.isEmpty else { return }
+            self.onFilesChanged?(music)
+            self.rescan(changed: lost ? nil : music)
         }
         watcher?.watch(roots.map(\.path))
-        rescan()
         handoff = HandoffController(player: player, metadata: metadata,
                                     deviceName: SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "Mac",
                                     roots: { [weak self] in self?.roots.map { HandoffRoot(name: $0.lastPathComponent, url: $0) } ?? [] },
                                     rows: { store.searchRows() })
-        sync = DeviceSync(handoff: handoff, sharedState: shared)
+        sync = DeviceSync(handoff: handoff, sharedState: shared, library: sharedLibrary, roots: { [weak self] in self?.roots ?? [] })
         sync.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        sync.$folder.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.refreshSharedLibrary()
+            self?.shareLibrary()
+        }.store(in: &bag)
+        rescan()
+    }
+
+    /// Picks up tags other devices shared since the last look; a stat per device when there are none.
+    func refreshSharedLibrary() {
+        let shared = sharedLibrary
+        Task.detached(priority: .utility) { [weak self] in
+            if shared.refresh() { await self?.rescan() }
+        }
+    }
+
+    /// For the save tick: only while another device's index is still being downloaded.
+    func finishSharedLibrary() {
+        if sharedLibrary.isIncomplete { refreshSharedLibrary() }
+    }
+
+    private func shareLibrary() {
+        guard sync?.folder != nil else { return }
+        let shared = sharedLibrary, store = library, lyrics = lyrics
+        Task.detached(priority: .utility) {
+            guard shared.publish(store) else { return }
+            lyrics.publishCache(of: store.allTracks().map(\.url))
+        }
     }
 
     /// `changed`: directories reported by FSEvents; nil rescans every root.

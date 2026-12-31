@@ -257,6 +257,62 @@ final class ScannerTests: XCTestCase {
         XCTAssertNotNil(store.track(path: second))
     }
 
+    /// Two devices see one music folder under different paths; the second has downloaded nothing.
+    func testSharedLibraryGivesCloudOnlyFilesTagsAndLyrics() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("shared-\(UUID())", isDirectory: true).standardizedFileURL
+        defer { try? fm.removeItem(at: tmp) }
+        let macMusic = tmp.appendingPathComponent("mac/Music"), phoneMusic = tmp.appendingPathComponent("phone/Music")
+        let nfd = "Album/Ö.mp3".decomposedStringWithCanonicalMapping
+        try fm.createDirectory(at: macMusic.appendingPathComponent("Album"), withIntermediateDirectories: true)
+        for f in [nfd, "Album/02.mp3"] { try Data([0]).write(to: macMusic.appendingPathComponent(f)) }
+        let macTrack = macMusic.appendingPathComponent(nfd), other = macMusic.appendingPathComponent("Album/02.mp3")
+
+        let macStore = try LibraryStore(url: tmp.appendingPathComponent("mac.sqlite"))
+        let mac = SharedLibrary(deviceID: "mac")
+        mac.setFolder(macMusic.appendingPathComponent("Kveikur"))
+        let macLyrics = LyricsService(shared: nil, cacheDir: tmp.appendingPathComponent("mac-lyrics"))
+        macLyrics.store(LyricsFormat.parse("[00:01.00]Before sync", source: "LRCLIB"), for: macTrack)
+        await scan(LibraryScanner(store: macStore)) { $0.scan(roots: [macMusic]) }
+        var m = try XCTUnwrap(macStore.track(path: macTrack.path))
+        m.title = "Shared"
+        let outside = TrackMetadata(path: "/elsewhere/x.mp3", mtime: 1, size: 1)
+        macStore.upsert([m, outside])
+        XCTAssertTrue(mac.publish(macStore))
+        XCTAssertFalse(mac.publish(macStore), "nothing changed")
+        let macShared = LyricsService(shared: mac, cacheDir: tmp.appendingPathComponent("mac-lyrics"))
+        macShared.publishCache(of: [macTrack, other, outside.url])
+
+        try fm.createDirectory(at: phoneMusic.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: macMusic, to: phoneMusic)
+        let phoneTrack = phoneMusic.appendingPathComponent("Album/Ö.mp3".precomposedStringWithCanonicalMapping)
+        let phone = SharedLibrary(deviceID: "phone")
+        phone.setFolder(phoneMusic.appendingPathComponent("Kveikur"))
+        let phoneStore = try LibraryStore(url: tmp.appendingPathComponent("phone.sqlite"))
+        await scan(LibraryScanner(store: phoneStore, shared: phone, isDownloaded: { _ in false })) { $0.scan(roots: [phoneMusic]) }
+        XCTAssertEqual(phoneStore.trackCount(), 2)
+        XCTAssertEqual(phoneStore.track(path: phoneTrack.path)?.title, "Shared")
+        XCTAssertFalse(phone.refresh(), "already read")
+        XCTAssertFalse(phone.isIncomplete)
+        XCTAssertNil(phone.lookup(phoneTrack, mtime: 1, size: 1), "another version of the file")
+
+        let phoneLyrics = LyricsService(shared: phone, cacheDir: tmp.appendingPathComponent("phone-lyrics"))
+        let got = await phoneLyrics.local(for: phoneTrack)
+        XCTAssertEqual(got?.lines.map(\.text), ["Before sync"])
+        XCTAssertEqual(got?.source, "LRCLIB")
+
+        // A later change on the phone reaches the Mac.
+        phoneLyrics.store(LyricsFormat.parse("[00:01.00]Edited", source: "Genius"), for: phoneTrack)
+        let name = try XCTUnwrap(phone.lyricsFile(for: phoneTrack)).lastPathComponent
+        let back = try XCTUnwrap(mac.lyricsFile(for: macTrack))
+        XCTAssertEqual(back.lastPathComponent, name, "the same track has the same name everywhere")
+        try fm.removeItem(at: back)
+        try fm.copyItem(at: phoneMusic.appendingPathComponent("Kveikur/lyrics/\(name)"), to: back)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: back.path)
+        let edited = await macShared.local(for: macTrack)
+        XCTAssertEqual(edited?.lines.map(\.text), ["Edited"])
+    }
+
     func testPartialScanDropsEmptiedAncestors() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("scan-\(UUID())", isDirectory: true).standardizedFileURL

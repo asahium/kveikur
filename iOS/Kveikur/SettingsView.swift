@@ -47,6 +47,9 @@ struct SettingsView: View {
                         if let folder = model.sync.folder {
                             LabeledContent("Folder", value: folder.lastPathComponent)
                         }
+                        if let music = model.sync.musicFolder, music.standardizedFileURL != model.sync.folder?.standardizedFileURL {
+                            Button("Use the One in the Music Folder") { model.sync.enable(folder: music) }
+                        }
                         Button("Choose Another Folder…") { choosingFolder = true }
                         Button("Hand Off to Mac") { model.handoff.handOff() }
                             .disabled(player.queue.isEmpty)
@@ -55,7 +58,7 @@ struct SettingsView: View {
                     Text("Sync")
                 } footer: {
                     let status = [model.sync.status, model.handoff.status].filter { !$0.isEmpty }.joined(separator: "\n")
-                    Text(status.isEmpty ? "Hands the queue between this iPhone and your Mac and shares likes, ratings and listening history. Pick the Kveikur folder your Mac created in iCloud Drive. Your music can live in different folders: tracks are found by path, by the same path inside a library folder, then by tags." : status)
+                    Text(status.isEmpty ? "Hands the queue between this iPhone and your Mac and shares likes, ratings and listening history. Pick the Kveikur folder your Mac created in iCloud Drive. Your music can live in different folders: tracks are found by path, by the same path inside a library folder, then by tags. If the Kveikur folder is inside your music folder, tags and lyrics are shared too, also for tracks that are not downloaded." : status)
                 }
                 .listRowBackground(Nord.raised)
 

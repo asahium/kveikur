@@ -20,10 +20,12 @@ public final class MetadataStore: @unchecked Sendable {
     }
 
     private let library: LibraryStore
+    private let shared: SharedLibrary?
     private let memory = NSCache<NSString, Box>()
 
-    public init(library: LibraryStore) {
+    public init(library: LibraryStore, shared: SharedLibrary? = nil) {
         self.library = library
+        self.shared = shared
         memory.countLimit = 4000
     }
 
@@ -40,6 +42,7 @@ public final class MetadataStore: @unchecked Sendable {
         Task.detached(priority: .userInitiated) { [self] in
             let indexed = library.tracks(inFolder: folder)
             var ready: [TrackMetadata] = []
+            var received: [TrackMetadata] = []
             var missing: [URL] = []
             for f in files {
                 if let m = cached(f.url.path), m.mtime == f.mtime, m.size == f.size { continue }
@@ -48,8 +51,13 @@ public final class MetadataStore: @unchecked Sendable {
                     ready.append(m)
                 } else if CloudFile.isDownloaded(f.url) {
                     missing.append(f.url)
+                } else if let m = shared?.lookup(f.url, mtime: f.mtime, size: f.size) {
+                    remember(m)
+                    received.append(m)
                 }
             }
+            library.upsert(received)
+            ready += received
             if !ready.isEmpty {
                 let r = ready
                 await MainActor.run { update(r) }
@@ -98,7 +106,8 @@ public final class MetadataStore: @unchecked Sendable {
         return m
     }
 
-    /// With `downloading` off, a file that is only in iCloud is not read, and nil means its tags are not known yet.
+    /// A file that is only in iCloud gets the tags another device shared. Without any it is downloaded and read, or,
+    /// with `downloading` off, left alone (nil).
     public func metadata(for url: URL, downloading: Bool = true) async -> TrackMetadata? {
         let path = url.path
         if let m = cached(path) { return m }
@@ -106,7 +115,15 @@ public final class MetadataStore: @unchecked Sendable {
             remember(m)
             return m
         }
-        guard downloading || CloudFile.isDownloaded(url), let m = await MetadataReader.read(url) else { return nil }
+        if !CloudFile.isDownloaded(url) {
+            if let m = shared?.lookup(url) {
+                remember(m)
+                library.upsert([m])
+                return m
+            }
+            guard downloading else { return nil }
+        }
+        guard let m = await MetadataReader.read(url) else { return nil }
         remember(m)
         library.upsert([m])
         return m

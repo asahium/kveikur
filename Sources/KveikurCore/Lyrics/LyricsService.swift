@@ -286,12 +286,14 @@ public struct GeniusProvider: LyricsProvider {
 /// Resolution order: app cache, sidecar .lrc/.txt, embedded tags, then online providers.
 public final class LyricsService: @unchecked Sendable {
     private let cacheDir: URL
+    private let shared: SharedLibrary?
     public var saveSidecar = false
 
-    public init() {
+    public init(shared: SharedLibrary? = nil, cacheDir: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        cacheDir = support.appendingPathComponent("Kveikur/lyrics", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        self.cacheDir = cacheDir ?? support.appendingPathComponent("Kveikur/lyrics", isDirectory: true)
+        self.shared = shared
+        try? FileManager.default.createDirectory(at: self.cacheDir, withIntermediateDirectories: true)
     }
 
     private func cacheFile(_ url: URL) -> URL {
@@ -314,6 +316,7 @@ public final class LyricsService: @unchecked Sendable {
     /// With `downloading` off, embedded lyrics of a file that is only in iCloud are not looked at.
     public func local(for url: URL, downloading: Bool = true) async -> Lyrics? {
         let cache = cacheFile(url)
+        await pull(url)
         if let text = try? String(contentsOf: cache, encoding: .utf8) {
             let source = (try? String(contentsOf: sourceFile(url), encoding: .utf8)) ?? "Cache"
             return LRCParser.parse(text, source: source)
@@ -374,11 +377,52 @@ public final class LyricsService: @unchecked Sendable {
         return 2 * Double(shared) / Double(total)
     }
 
+    // MARK: Shared with other devices
+
+    /// The shared copy is the cached text after a "[source:…]" line.
+    private static let sourceTag = "[source:"
+
+    private static func sharedText(_ text: String, source: String) -> Data {
+        Data("\(sourceTag)\(source)]\n\(text)".utf8)
+    }
+
+    /// Takes over lyrics another device found or changed later than this one.
+    private func pull(_ url: URL) async {
+        guard let file = shared?.lyricsFile(for: url), let theirs = SharedFolder.modified(file) else { return }
+        let cache = cacheFile(url)
+        if let ours = SharedFolder.modified(cache), theirs.timeIntervalSince(ours) < 2 { return }
+        guard let data = await SharedFolder.read(file, waiting: .seconds(3)), let raw = String(data: data, encoding: .utf8),
+              raw.hasPrefix(Self.sourceTag), let end = raw.firstIndex(where: \.isNewline) else { return }
+        let source = raw[..<end].dropFirst(Self.sourceTag.count).dropLast()
+        try? FileManager.default.removeItem(at: missFile(url))
+        try? source.write(to: sourceFile(url), atomically: true, encoding: .utf8)
+        try? raw[raw.index(after: end)...].write(to: cache, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.modificationDate: theirs], ofItemAtPath: cache.path)
+    }
+
+    /// Shares cached lyrics no device has shared yet, such as those found before sync was turned on.
+    public func publishCache(of tracks: [URL]) {
+        guard let dir = shared?.lyricsFolder else { return }
+        let ours = Set((try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? [])
+        let theirs = Set(SharedFolder.names(in: dir))
+        for u in tracks {
+            let cache = cacheFile(u)
+            guard ours.contains(cache.lastPathComponent), let file = shared?.lyricsFile(for: u), !theirs.contains(file.lastPathComponent),
+                  let text = try? String(contentsOf: cache, encoding: .utf8) else { continue }
+            let source = (try? String(contentsOf: sourceFile(u), encoding: .utf8)) ?? "Cache"
+            guard (try? SharedFolder.write(Self.sharedText(text, source: source), to: file)) != nil else { return }
+            if let date = SharedFolder.modified(cache) {
+                try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            }
+        }
+    }
+
     public func store(_ lyrics: Lyrics, for url: URL) {
         let text = LRCParser.serialize(lyrics)
         try? FileManager.default.removeItem(at: missFile(url))
         try? text.write(to: cacheFile(url), atomically: true, encoding: .utf8)
         try? lyrics.source.write(to: sourceFile(url), atomically: true, encoding: .utf8)
+        if let file = shared?.lyricsFile(for: url) { try? SharedFolder.write(Self.sharedText(text, source: lyrics.source), to: file) }
         if saveSidecar {
             // Word stamps confuse players that only know line LRC.
             try? LRCParser.serialize(lyrics, words: false)

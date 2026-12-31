@@ -18,6 +18,7 @@ struct KveikurApp: App {
             if p == .active {
                 model.handoff.sync(lookForOffers: true)
                 model.sharedState.refresh()
+                model.refreshSharedLibrary()
             } else {
                 model.save()
             }

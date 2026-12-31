@@ -28,7 +28,8 @@ Kveikur is a native macOS music player for music kept in folders (yazi-style col
 
 - **Destructive actions only from the right-click menu.** Move to Trash, rename and tag editing must not get keyboard shortcuts or keymap bindings, so nothing is deleted by a stray key.
 - **No secrets in the repo.** Last.fm key/secret/session, ListenBrainz and Genius tokens live only in UserDefaults (`dev.kveikur.player`). The iOS `Info.plist` holds `$(KVEIKUR_LASTFM_*)` placeholders that `make ios-device` fills from the Mac's defaults at build time.
-- **Don't write into the user's music folders** except through explicit features: tag editing, sidecar lyrics (`saveLyricsSidecar`), and `kveikur-lyrics`, which writes `<track>.lyricsfile.yaml` files marked `# kveikur-lyrics` and never overwrites files without that marker.
+- **Don't write into the user's music folders** except through explicit features: tag editing, sidecar lyrics (`saveLyricsSidecar`), and `kveikur-lyrics`, which writes `<track>.lyricsfile.yaml` files marked `# kveikur-lyrics` and never overwrites files without that marker. When the sync folder is inside the library (`Music/Kveikur`), the app writes in that `Kveikur` folder only.
+- **Don't download from iCloud unasked.** Opening a file that is only in iCloud downloads it. Anything that reads tracks the user did not play or act on checks `CloudFile.isDownloaded` first (`metadata(for:downloading: false)`).
 - **Keep heavy dependencies out of the app.** ML, Python and big packages go into a tool under `Tools/` (e.g. Demucs + MMS alignment lives in `Tools/kveikur-lyrics/aligner`).
 - **No new periodic work without a measurement.** A new timer, polling loop or repeating background task needs before/after numbers from `Tools/kveikur-bench energy` (CPU, wake-ups, energy) in its commit message, and must stop when nothing needs it. Prefer events (FSEvents, Combine, app activation) and the existing 15 s save tick. Core changes on hot paths run `kveikur-bench core --check`.
 - When touching the user's preferences for testing, back them up first and restore afterwards:
@@ -48,6 +49,7 @@ All under `~/Library/Application Support/Kveikur/` unless noted.
 
 - `library.sqlite`: tag/folder index and listening history (WAL; the app and tools may read it concurrently).
 - `lyrics/<sha256(path)[:32]>.lrc` + `.lrc.source` / `.miss`: lyrics cache in enhanced LRC (word stamps). Resolution order in `LyricsService`: cache, sidecar `.lyricsfile.yaml` / `.lyricsfile` / `.lrc` / `.txt`, embedded tags, then online (LRCLIB, NetEase, Genius), keeping the best of word-synced > line-synced > plain.
+- `<sync folder>/`: `queue/` (handoff), `state/` (likes, ratings, playlists, history), `index/<deviceID>.library` (zlib JSON snapshot of the tag index) and `lyrics/`. `SharedLibrary` names tracks by their path inside the folder that holds the sync folder. The live SQLite file must never go there.
 - `musicbrainz.json`: discography cache for Missing Albums (30-day TTL, 1 request/1.1 s).
 - `lyrics-batch.json`: tracks `kveikur-lyrics` failed to align. Logs go to `~/Library/Logs/Kveikur/`.
 

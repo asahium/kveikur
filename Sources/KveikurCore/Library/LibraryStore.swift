@@ -18,6 +18,9 @@ extension String {
 public final class LibraryStore: @unchecked Sendable {
     let db: SQLiteDB
     private let lock = NSRecursiveLock()
+    private var changes = 0
+    /// Bumped whenever indexed tracks are written or removed.
+    var revision: Int { locked { changes } }
 
     private static let columns = """
         path, folder, mtime, size, title, artist, album, album_artist, genre, composer, year,
@@ -80,6 +83,7 @@ public final class LibraryStore: @unchecked Sendable {
     public func upsert(_ tracks: [TrackMetadata]) {
         guard !tracks.isEmpty else { return }
         locked {
+            changes += 1
             try? db.transaction {
                 let stmt = try db.prepare("INSERT OR REPLACE INTO tracks(\(Self.columns)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
                 for t in tracks {
@@ -153,6 +157,7 @@ public final class LibraryStore: @unchecked Sendable {
     func delete(paths: [String]) {
         guard !paths.isEmpty else { return }
         locked {
+            changes += 1
             try? db.transaction {
                 let s = try db.prepare("DELETE FROM tracks WHERE path = ?")
                 for p in paths { s.bind([p.pathKey]).run() }
@@ -208,6 +213,7 @@ public final class LibraryStore: @unchecked Sendable {
 
     public func removeRoot(_ root: String) {
         locked {
+            changes += 1
             try? db.prepare("DELETE FROM tracks WHERE path >= ? AND path < ?").bind([root.pathKey + "/", root.pathKey + "0"]).run()
             try? db.prepare("DELETE FROM folders WHERE root = ?").bind([root.pathKey]).run()
         }

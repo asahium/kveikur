@@ -20,6 +20,16 @@ public enum SharedFolder {
         return data
     }
 
+    /// Like `read`, but gives a file that has to be downloaded first up to `timeout` to arrive.
+    public static func read(_ url: URL, waiting timeout: Duration) async -> Data? {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            if let data = read(url) { return data }
+            guard modified(url) != nil, !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+    }
+
     public static func write(_ data: Data, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var coordination: NSError?

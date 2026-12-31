@@ -107,9 +107,9 @@ struct TrackRow: View {
                 Text(Format.duration(d)).font(.caption.monospacedDigit()).foregroundStyle(Nord.secondary)
             }
         }
-        .task(id: item.url) {
+        .task(id: "\(model.tagsVersion) \(item.id)") {
             meta = model.metadata.cached(item.url.path)
-            if meta == nil, !item.inCloud { meta = await model.metadata.metadata(for: item.url) }
+            if meta == nil { meta = await model.metadata.metadata(for: item.url, downloading: false) }
         }
     }
 

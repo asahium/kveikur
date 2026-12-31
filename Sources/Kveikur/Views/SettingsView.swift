@@ -70,6 +70,9 @@ struct SettingsView: View {
                         Spacer()
                         Button("Choose…") { app.chooseFolder(title: "Sync folder") { app.sync.enable(folder: $0) } }
                     }
+                    if let music = app.sync.musicFolder, music.standardizedFileURL != folder.standardizedFileURL {
+                        Button("Keep It in the Music Folder") { app.sync.enable(folder: music) }
+                    }
                 }
                 ForEach([app.sync.status, app.handoff.status].filter { !$0.isEmpty }, id: \.self) {
                     Text($0).font(.caption).foregroundStyle(.secondary)
@@ -77,7 +80,7 @@ struct SettingsView: View {
             } header: {
                 Text("Sync")
             } footer: {
-                Text("Hands the queue between your Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Your music folders can differ: tracks are found by path, by the same path inside a library folder, then by tags.")
+                Text("Hands the queue between your Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Your music folders can differ: tracks are found by path, by the same path inside a library folder, then by tags. If your music is in iCloud Drive too, keep the folder inside it: tags and lyrics are then shared as well and show up for tracks that are not downloaded.")
             }
             Section("Playlists") {
                 HStack {

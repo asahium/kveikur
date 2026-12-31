@@ -28,13 +28,16 @@ final class MobileModel: ObservableObject {
     let metadata: MetadataStore
     let player: PlayerController
     let sharedState: SharedStateController
-    let lyrics = LyricsService()
+    let lyrics: LyricsService
+    private let sharedLibrary: SharedLibrary
     let scrobbler: ScrobbleController
 
     @Published private(set) var roots: [LibraryRoot] = []
     @Published var lyricsAutoFetch: Bool { didSet { defaults.set(lyricsAutoFetch, forKey: "lyricsAutoFetch") } }
     @Published var lyricsNetEase: Bool { didSet { defaults.set(lyricsNetEase, forKey: "lyricsNetEase") } }
     @Published var message: String?
+    /// Bumped when another device shared new tags, so visible rows look again.
+    @Published private(set) var tagsVersion = 0
 
     private let defaults = UserDefaults.standard
     private var accessing: [URL] = []
@@ -47,7 +50,10 @@ final class MobileModel: ObservableObject {
         let store = (try? LibraryStore())
             ?? (try! LibraryStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("kveikur-\(UUID()).sqlite")))
         library = store
-        metadata = MetadataStore(library: store)
+        let sharedLibrary = SharedLibrary(deviceID: SharedStateController.deviceID())
+        self.sharedLibrary = sharedLibrary
+        metadata = MetadataStore(library: store, shared: sharedLibrary)
+        lyrics = LyricsService(shared: sharedLibrary)
         player = PlayerController(metadata: metadata)
         scrobbler = ScrobbleController(player: player, metadata: metadata)
         lyricsAutoFetch = defaults.object(forKey: "lyricsAutoFetch") as? Bool ?? true
@@ -65,15 +71,25 @@ final class MobileModel: ObservableObject {
         handoff = HandoffController(player: player, metadata: metadata, deviceName: UIDevice.current.name,
                                     roots: { [weak self] in self?.roots.map { HandoffRoot(name: $0.name, url: $0.url) } ?? [] },
                                     rows: { store.searchRows() })
-        sync = DeviceSync(handoff: handoff, sharedState: shared)
+        sync = DeviceSync(handoff: handoff, sharedState: shared, library: sharedLibrary,
+                          roots: { [weak self] in self?.roots.filter { !$0.isLocal }.map(\.url) ?? [] })
         sync.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        sync.$folder.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refreshSharedLibrary() }.store(in: &bag)
         let saver = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.save()
                 self?.sharedState.refresh()
+                if self?.sharedLibrary.isIncomplete == true { self?.refreshSharedLibrary() }
             }
         }
         saver.tolerance = 5
+    }
+
+    func refreshSharedLibrary() {
+        let shared = sharedLibrary
+        Task.detached(priority: .utility) { [weak self] in
+            if shared.refresh() { await MainActor.run { self?.tagsVersion += 1 } }
+        }
     }
 
     // MARK: Roots

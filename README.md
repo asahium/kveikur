@@ -14,6 +14,7 @@ What it does:
 - **Missing albums.** Lists each artist's studio albums from MusicBrainz that aren't in your folders.
 - **History.** Plays are stored locally. You get statistics, Most/Recently Played playlists, and scrobbling to Last.fm and ListenBrainz.
 - **Sync with other devices.** One switch in Settings hands the queue and position between the Mac and iPhone and shares likes, album ratings, playlists and listening history through a small Kveikur folder in iCloud Drive. Music folders can differ between devices: tracks are found by path, by the same path inside a library folder, then by tags. Playback does not start if the track is not on the receiving device.
+- **Music in iCloud Drive.** Files that are only in iCloud are listed but not downloaded until you play them. Keep the Kveikur sync folder inside the music folder and tags and lyrics are shared too, so every device shows and searches the whole collection.
 - **Restores state.** On launch the folder, cursor, queue and position come back.
 
 Hold `⌘` for a moment to see every shortcut.

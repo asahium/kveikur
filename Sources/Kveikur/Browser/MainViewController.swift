@@ -487,7 +487,10 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         inspector.$tab.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.updatePreview() } }.store(in: &bag)
 
         app.onFilesChanged = { [weak self] paths in self?.browser.clearCache(paths: paths) }
-        app.onLibraryIndexed = { [weak self] in self?.refreshAllRows() }
+        app.onLibraryIndexed = { [weak self] in
+            self?.browser.loadNewMetadata()
+            self?.refreshAllRows()
+        }
         app.$historyVersion.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.browser.historyChanged() } }.store(in: &bag)
         app.handoff.$offer.combineLatest(app.handoff.$status).dropFirst()
             .sink { [weak self] _, _ in DispatchQueue.main.async { self?.updateStatus() } }.store(in: &bag)
@@ -495,6 +498,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             .sink { [weak self] _ in
                 self?.app.handoff.sync(lookForOffers: true)
                 self?.app.sharedState.refresh()
+                self?.app.refreshSharedLibrary()
             }.store(in: &bag)
         // Benchmarks (Tools/kveikur-bench) drive the app with Command raw values; off unless asked for at launch.
         if ProcessInfo.processInfo.environment["KVEIKUR_COMMANDS"] == "1" {
@@ -509,7 +513,10 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         restorePlayer()
         browser.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveState() }
+            MainActor.assumeIsolated {
+                self?.saveState()
+                self?.app.finishSharedLibrary()
+            }
         }
     }
 

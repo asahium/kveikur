@@ -404,6 +404,9 @@ final class BrowserModel {
 
     // MARK: Metadata
 
+    /// After a scan: tags of files that were only in iCloud when the folder was listed.
+    func loadNewMetadata() { loadMetadata(for: entries) }
+
     private func loadMetadata(for list: [Entry]) {
         metaTasks.forEach { $0.cancel() }
         metaTasks = []

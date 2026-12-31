@@ -20,10 +20,15 @@ public final class SharedStateController: ObservableObject {
                 folder stateFolder: URL = UserStateStore.defaultFolder()) {
         self.library = library
         self.playlists = playlists
-        let deviceID = defaults.string(forKey: "deviceID") ?? UUID().uuidString
-        defaults.set(deviceID, forKey: "deviceID")
-        store = UserStateStore(folder: stateFolder, deviceID: deviceID)
+        store = UserStateStore(folder: stateFolder, deviceID: Self.deviceID(defaults))
         refresh(force: true)
+    }
+
+    /// Names this device's files in the sync folder.
+    nonisolated public static func deviceID(_ defaults: UserDefaults = .standard) -> String {
+        let id = defaults.string(forKey: "deviceID") ?? UUID().uuidString
+        defaults.set(id, forKey: "deviceID")
+        return id
     }
 
     // MARK: Reading
