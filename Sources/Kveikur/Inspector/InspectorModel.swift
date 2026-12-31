@@ -112,14 +112,15 @@ final class InspectorModel: ObservableObject {
         infoTask = Task {
             try? await Task.sleep(nanoseconds: 30_000_000)
             guard !Task.isCancelled, u == infoURL else { return }
-            let m = await app.metadata.metadata(for: u)
+            let m = await app.metadata.metadata(for: u, downloading: false)
             guard u == infoURL else { return }
             infoMeta = m
+            refreshUserState()
+            guard await Task.detached(operation: { CloudFile.isDownloaded(u) }).value, u == infoURL else { return }
             infoContainer = await Task.detached { ContainerSniffer.sniff(u).displayName }.value
             let tags = await MetadataReader.allTags(u)
             guard u == infoURL else { return }
             infoTags = tags
-            refreshUserState()
             if let cg = await ArtworkCache.shared.image(forTrack: u), u == infoURL {
                 infoImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
             }
@@ -139,14 +140,16 @@ final class InspectorModel: ObservableObject {
         guard let u = target else { return }
         lyricsTask = Task {
             lyricsState = .loading
-            lyricsMeta = await app.metadata.metadata(for: u)
-            if let l = await app.lyrics.local(for: u), u == lyricsURL {
+            let playing = u == app.player.currentURL
+            lyricsMeta = await app.metadata.metadata(for: u, downloading: playing)
+            if let l = await app.lyrics.local(for: u, downloading: playing), u == lyricsURL {
                 lyrics = l
                 lyricsState = .loaded
                 return
             }
             guard u == lyricsURL else { return }
-            if app.lyricsAutoFetch, !app.lyrics.recentlyMissed(u) { fetchOnline() } else { lyricsState = .notFound }
+            // Without tags the online query would be a guess from the file name, and its miss would stick.
+            if app.lyricsAutoFetch, lyricsMeta != nil, !app.lyrics.recentlyMissed(u) { fetchOnline() } else { lyricsState = .notFound }
         }
         prefetchNext()
     }

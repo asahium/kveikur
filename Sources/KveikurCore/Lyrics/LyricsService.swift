@@ -311,7 +311,8 @@ public final class LyricsService: @unchecked Sendable {
         return Date().timeIntervalSince(d) < missTTL
     }
 
-    public func local(for url: URL) async -> Lyrics? {
+    /// With `downloading` off, embedded lyrics of a file that is only in iCloud are not looked at.
+    public func local(for url: URL, downloading: Bool = true) async -> Lyrics? {
         let cache = cacheFile(url)
         if let text = try? String(contentsOf: cache, encoding: .utf8) {
             let source = (try? String(contentsOf: sourceFile(url), encoding: .utf8)) ?? "Cache"
@@ -324,7 +325,7 @@ public final class LyricsService: @unchecked Sendable {
                 return LyricsFormat.parse(text, source: name)
             }
         }
-        if let embedded = await MetadataReader.embeddedLyrics(url), !embedded.isEmpty {
+        if downloading || CloudFile.isDownloaded(url), let embedded = await MetadataReader.embeddedLyrics(url), !embedded.isEmpty {
             return LyricsFormat.parse(embedded, source: "Embedded tags")
         }
         return nil

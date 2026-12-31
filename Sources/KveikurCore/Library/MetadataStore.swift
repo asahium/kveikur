@@ -46,7 +46,7 @@ public final class MetadataStore: @unchecked Sendable {
                 if let m = indexed[f.url.path.pathKey], m.mtime == f.mtime, m.size == f.size {
                     remember(m)
                     ready.append(m)
-                } else {
+                } else if CloudFile.isDownloaded(f.url) {
                     missing.append(f.url)
                 }
             }
@@ -98,14 +98,15 @@ public final class MetadataStore: @unchecked Sendable {
         return m
     }
 
-    public func metadata(for url: URL) async -> TrackMetadata? {
+    /// With `downloading` off, a file that is only in iCloud is not read, and nil means its tags are not known yet.
+    public func metadata(for url: URL, downloading: Bool = true) async -> TrackMetadata? {
         let path = url.path
         if let m = cached(path) { return m }
         if let m = library.track(path: path) {
             remember(m)
             return m
         }
-        guard let m = await MetadataReader.read(url) else { return nil }
+        guard downloading || CloudFile.isDownloaded(url), let m = await MetadataReader.read(url) else { return nil }
         remember(m)
         library.upsert([m])
         return m

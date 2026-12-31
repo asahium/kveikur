@@ -230,6 +230,33 @@ final class ScannerTests: XCTestCase {
         XCTAssertEqual(store.track(path: decomposed)?.title, "Kept")
     }
 
+    func testScanLeavesCloudOnlyFilesUnread() async throws {
+        final class Cloud: @unchecked Sendable { var names: Set<String> = [] }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("scan-\(UUID())", isDirectory: true).standardizedFileURL
+        defer { try? fm.removeItem(at: root) }
+        let album = root.appendingPathComponent("Album")
+        try fm.createDirectory(at: album, withIntermediateDirectories: true)
+        for f in ["01.mp3", "02.mp3"] { try Data([0]).write(to: album.appendingPathComponent(f)) }
+        let store = try LibraryStore(url: fm.temporaryDirectory.appendingPathComponent("\(UUID()).sqlite"))
+        let cloud = Cloud()
+        cloud.names = ["02.mp3"]
+        let scanner = LibraryScanner(store: store) { !cloud.names.contains($0.lastPathComponent) }
+
+        await scan(scanner) { $0.scan(roots: [root]) }
+        let first = album.appendingPathComponent("01.mp3").path, second = album.appendingPathComponent("02.mp3").path
+        XCTAssertNotNil(store.track(path: first))
+        XCTAssertNil(store.track(path: second))
+        XCTAssertEqual(store.allFolders(), [root.path, album.path].map(\.pathKey))
+
+        // Downloading a file indexes it; evicting one, even after it changed elsewhere, keeps what was known.
+        cloud.names = ["01.mp3"]
+        try Data([0, 0]).write(to: album.appendingPathComponent("01.mp3"))
+        await scan(scanner) { $0.scan(directories: [(album.path, root.path)]) }
+        XCTAssertEqual(store.track(path: first)?.size, 1)
+        XCTAssertNotNil(store.track(path: second))
+    }
+
     func testPartialScanDropsEmptiedAncestors() async throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("scan-\(UUID())", isDirectory: true).standardizedFileURL

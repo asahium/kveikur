@@ -354,7 +354,7 @@ private struct QueueTitle: View {
             .lineLimit(1)
             .task(id: url) {
                 meta = model.metadata.cached(url.path)
-                if meta == nil { meta = await model.metadata.metadata(for: url) }
+                if meta == nil { meta = await model.metadata.metadata(for: url, downloading: false) }
             }
     }
 }

@@ -9,27 +9,31 @@ public struct ScanProgress: Sendable {
     public var total: Int
 }
 
-/// Incremental scanner: walks roots, reads tags only for new or changed files.
+/// Incremental scanner: walks roots, reads tags only for new or changed files. Files that are only in iCloud are
+/// left out until they are downloaded; ones indexed before keep their tags.
 /// Scans run one after another; a full scan cancels the ones queued before it.
 public final class LibraryScanner: @unchecked Sendable {
     private let store: LibraryStore
+    private let isDownloaded: @Sendable (URL) -> Bool
     private var task: Task<Void, Never>?
     public var onProgress: (@MainActor (ScanProgress) -> Void)?
     public var onFinished: (@MainActor () -> Void)?
 
-    public init(store: LibraryStore) {
+    public init(store: LibraryStore, isDownloaded: @escaping @Sendable (URL) -> Bool = { CloudFile.isDownloaded($0) }) {
         self.store = store
+        self.isDownloaded = isDownloaded
     }
 
     public func scan(roots: [URL]) {
         task?.cancel()
         let store = store
+        let isDownloaded = isDownloaded
         let progress = onProgress
         enqueue {
             for root in roots {
                 if Task.isCancelled { return }
                 let path = root.standardizedFileURL.path
-                await Self.scanTree(path, root: path, skipKnown: false, store: store, progress: progress)
+                await Self.scanTree(path, root: path, skipKnown: false, store: store, isDownloaded: isDownloaded, progress: progress)
             }
         }
     }
@@ -39,11 +43,12 @@ public final class LibraryScanner: @unchecked Sendable {
     public func scan(directories: [(dir: String, root: String)]) {
         guard !directories.isEmpty else { return }
         let store = store
+        let isDownloaded = isDownloaded
         let progress = onProgress
         enqueue {
             for (dir, root) in directories {
                 if Task.isCancelled { return }
-                await Self.scanTree(dir, root: root, skipKnown: true, store: store, progress: progress)
+                await Self.scanTree(dir, root: root, skipKnown: true, store: store, isDownloaded: isDownloaded, progress: progress)
             }
         }
     }
@@ -82,6 +87,7 @@ public final class LibraryScanner: @unchecked Sendable {
     }
 
     private static func scanTree(_ top: String, root rootPath: String, skipKnown: Bool, store: LibraryStore,
+                                 isDownloaded: @Sendable (URL) -> Bool,
                                  progress: (@MainActor (ScanProgress) -> Void)?) async {
         // An unmounted volume must not empty the index.
         guard FileManager.default.fileExists(atPath: rootPath) else { return }
@@ -136,7 +142,7 @@ public final class LibraryScanner: @unchecked Sendable {
         }
         for (url, mtime, size) in files where !hidden.contains(url.path.pathKey) {
             if let old = existing.removeValue(forKey: url.path.pathKey), old.0 == mtime, old.1 == size { continue }
-            changed.append(url)
+            if isDownloaded(url) { changed.append(url) }
         }
         store.delete(paths: Array(existing.keys))
         if skipKnown {
