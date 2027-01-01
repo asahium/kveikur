@@ -10,11 +10,13 @@ LABEL=dev.kveikur.lyrics-batch
 LOG=~/Library/Logs/Kveikur/lyrics-batch.log
 PLIST=~/Library/Application\ Support/Kveikur/$LABEL.plist
 BIN=$PWD/.build/release/kveikur-lyrics
+# Packaged by Tools/package.sh: already built.
+[[ -x $PWD/kveikur-lyrics ]] && BIN=$PWD/kveikur-lyrics
 
 case "${1:-status}" in
 start)
     shift
-    swift build -c release >/dev/null
+    [[ $BIN == $PWD/kveikur-lyrics ]] || swift build -c release >/dev/null
     mkdir -p ~/Library/Logs/Kveikur
     launchctl bootout gui/$UID/$LABEL 2>/dev/null || true
     args=""

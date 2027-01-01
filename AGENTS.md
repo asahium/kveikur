@@ -59,6 +59,10 @@ All under `~/Library/Application Support/Kveikur/` unless noted.
 - macOS remote commands: launched with `KVEIKUR_COMMANDS=1` (`open -a Kveikur --env KVEIKUR_COMMANDS=1`), the app performs `Command` raw values posted as the object of the distributed notification `dev.kveikur.command`. `Tools/kveikur-bench` uses it to switch states for energy runs.
 - iOS simulator: `SIMCTL_CHILD_KVEIKUR_SHEET=playing|lyrics|queue|info|settings|stats`, `SIMCTL_CHILD_KVEIKUR_OPEN=<folder under Documents>`, `SIMCTL_CHILD_KVEIKUR_PLAY=1`.
 
+## Tools/kveikur-library
+
+Run on the Mac that has the music after copying it into iCloud Drive: shares the index, lyrics, history, likes and playlists through `<music>/Kveikur` in the formats of `SharedLibrary`, `LyricsService.publishCache` and `UserStateStore`, so changes to those formats affect it. Reads the app's database only through a copy; `relink` is the one command that writes the app's data, after a backup. `Tools/package.sh` zips it with `kveikur-lyrics` for a Mac without Xcode.
+
 ## Tools/kveikur-lyrics
 
-Batch lyrics for the whole library: downloads missing lyrics, then word-syncs them with Demucs vocal separation + MMS forced alignment (Python worker run through uv; needs `uv` and `ffmpeg`). Excludes folders named `OST` by default. Run it detached with `Tools/kveikur-lyrics/background.sh start|status|stop` (launchd, log `~/Library/Logs/Kveikur/lyrics-batch.log`). It is resumable; failures caused by the worker (out of memory, crashes) are retried on the next run. Its `Sources/KveikurCore` is a symlink to the app's core, so core changes affect it too: rebuild it after changing `KveikurCore`.
+Batch lyrics for the whole library: downloads missing lyrics, then word-syncs them with Demucs vocal separation + MMS forced alignment (Python worker run through uv; needs `uv` and `ffmpeg`). With `--transcribe`, Whisper writes down lyrics nobody has online. Excludes folders named `OST` by default. Run it detached with `Tools/kveikur-lyrics/background.sh start|status|stop` (launchd, log `~/Library/Logs/Kveikur/lyrics-batch.log`). It is resumable; failures caused by the worker (out of memory, crashes) are retried on the next run. Its `Sources/KveikurCore` is a symlink to the app's core, so core changes affect it too: rebuild it after changing `KveikurCore`.

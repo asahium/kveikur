@@ -1,4 +1,4 @@
-"""Word timing for known lyrics.
+"""Word timing for known lyrics, and speech recognition for tracks without any.
 
 Reads one JSON request per line on stdin and answers with one JSON line on stdout:
   {"audio": path, "start": s, "end": s|null, "lines": [{"text": str, "time": s|null}, ...]}
@@ -8,6 +8,10 @@ Reads one JSON request per line on stdin and answers with one JSON line on stdou
 Vocals are separated with Demucs (htdemucs), then the lyrics are force-aligned to them with the
 multilingual MMS aligner (romanized through uroman). When every sung line already has a time, each
 line is aligned inside its own window, which keeps repeats and backing vocals from pulling words away.
+
+With "transcribe": model (an MLX Whisper repo) instead of "lines", Whisper writes the text down from the separated
+vocals first and the same aligner times it. Text the aligner can't find in the vocals was made up and is rejected.
+  -> {"ok": true, "text": [line, ...], "lines": [...], "language": str}
 """
 import gc
 import json
@@ -105,7 +109,44 @@ def fit(em, spans):
     return good / max(1, len(spans))
 
 
-def align(req):
+# What Whisper writes over silence and applause, learned from video subtitles.
+INVENTED = re.compile(
+    r"^\W*(thanks? (you )?(so much )?for watching.*|thank you|please subscribe.*|(subtitles|captions) by.*|.*amara\.org.*"
+    r"|продолжение следует|субтитры .*|редактор субтитров.*|спасибо за просмотр|ご視聴ありがとうございました|시청해 ?주셔서 감사합니다)\W*$",
+    re.IGNORECASE)
+
+
+def transcribe(req):
+    import mlx.core as mx
+    import mlx_whisper
+
+    wav = vocals(req["audio"], req.get("start") or 0, req.get("end"))
+    # Separated vocals of an instrumental are faint leftovers of the other stems.
+    if float(wav.abs().max()) < 0.02:
+        return {"ok": False, "reason": "no vocals"}
+    result = mlx_whisper.transcribe(
+        wav[0].numpy(), path_or_hf_repo=req["transcribe"], word_timestamps=True,
+        condition_on_previous_text=False,  # one misheard line would otherwise repeat to the end of the song
+        hallucination_silence_threshold=2)
+    mx.clear_cache()
+    lines = []
+    for s in result["segments"]:
+        text = s["text"].strip()
+        if not is_sung(text) or INVENTED.match(text) or not s.get("words"):
+            continue
+        if s["compression_ratio"] > 2.4 or (s["no_speech_prob"] > 0.6 and s["avg_logprob"] < -0.8):
+            continue
+        lines.append({"text": text, "time": float(s["words"][0]["start"])})
+    if sum(len(l["text"].split()) for l in lines) < 4:
+        return {"ok": False, "reason": "no vocals"}
+    reply = align({"lines": lines}, wav)
+    if reply["ok"]:
+        reply["text"] = [l["text"] for l in lines]
+        reply["language"] = result["language"]
+    return reply
+
+
+def align(req, wav=None):
     lines = req["lines"]
     sung = [i for i, l in enumerate(lines) if is_sung(l["text"])]
     if not sung:
@@ -119,7 +160,8 @@ def align(req):
     if len(keyed) < 4:
         return {"ok": False, "reason": "lyrics can't be romanized"}
 
-    wav = vocals(req["audio"], req.get("start") or 0, req.get("end"))
+    if wav is None:
+        wav = vocals(req["audio"], req.get("start") or 0, req.get("end"))
     duration = wav.shape[1] / SR
     starts = [None] * len(tokens)
     ends = [None] * len(tokens)
@@ -184,7 +226,8 @@ def main():
             continue
         fatal = False
         try:
-            reply = align(json.loads(raw))
+            req = json.loads(raw)
+            reply = transcribe(req) if req.get("transcribe") else align(req)
         except Exception as e:
             reply = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
             fatal = "out of memory" in str(e)

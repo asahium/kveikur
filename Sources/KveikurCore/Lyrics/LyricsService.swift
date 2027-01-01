@@ -401,20 +401,29 @@ public final class LyricsService: @unchecked Sendable {
     }
 
     /// Shares cached lyrics no device has shared yet, such as those found before sync was turned on.
-    public func publishCache(of tracks: [URL]) {
-        guard let dir = shared?.lyricsFolder else { return }
+    /// `cachedAs`: where a track was when its lyrics were cached, for music that moved. `updating` also replaces shared
+    /// copies older than the cached ones. Returns how many files were written.
+    @discardableResult
+    public func publishCache(of tracks: [URL], cachedAs: (URL) -> URL = { $0 }, updating: Bool = false) -> Int {
+        guard let dir = shared?.lyricsFolder else { return 0 }
+        var count = 0
         let ours = Set((try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? [])
         let theirs = Set(SharedFolder.names(in: dir))
         for u in tracks {
-            let cache = cacheFile(u)
-            guard ours.contains(cache.lastPathComponent), let file = shared?.lyricsFile(for: u), !theirs.contains(file.lastPathComponent),
-                  let text = try? String(contentsOf: cache, encoding: .utf8) else { continue }
-            let source = (try? String(contentsOf: sourceFile(u), encoding: .utf8)) ?? "Cache"
-            guard (try? SharedFolder.write(Self.sharedText(text, source: source), to: file)) != nil else { return }
+            let old = cachedAs(u), cache = cacheFile(old)
+            guard ours.contains(cache.lastPathComponent), let file = shared?.lyricsFile(for: u) else { continue }
+            if theirs.contains(file.lastPathComponent) {
+                guard updating, let a = SharedFolder.modified(cache), let b = SharedFolder.modified(file), a.timeIntervalSince(b) >= 2 else { continue }
+            }
+            guard let text = try? String(contentsOf: cache, encoding: .utf8) else { continue }
+            let source = (try? String(contentsOf: sourceFile(old), encoding: .utf8)) ?? "Cache"
+            guard (try? SharedFolder.write(Self.sharedText(text, source: source), to: file)) != nil else { return count }
+            count += 1
             if let date = SharedFolder.modified(cache) {
                 try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
             }
         }
+        return count
     }
 
     public func store(_ lyrics: Lyrics, for url: URL) {

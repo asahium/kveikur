@@ -11,6 +11,8 @@ let usage = """
       folder          limit to these folders or files (default: Kveikur's library roots)
       --no-fetch      don't search online, only word-sync lyrics that are already there
       --no-align      only download lyrics, no word sync
+      --transcribe    write lyrics down with speech recognition (Whisper) when nothing is found online; Apple silicon only
+      --model REPO    Whisper model for it (default: mlx-community/whisper-large-v3-turbo, 1.6 GB)
       --exclude NAME  skip folders with this name (repeatable; default: OST)
       --retry         try again tracks that failed before
       --limit N       stop after N tracks that needed work
@@ -23,6 +25,8 @@ let usage = """
 struct Options {
     var fetch = true
     var align = true
+    var transcribe = false
+    var model = "mlx-community/whisper-large-v3-turbo"
     var excluded: Set<String> = []
     var retry = false
     var limit = Int.max
@@ -44,6 +48,8 @@ func parse() -> Options {
         switch a {
         case "--no-fetch": o.fetch = false
         case "--no-align": o.align = false
+        case "--transcribe": o.transcribe = true
+        case "--model": o.model = value()
         case "--exclude": o.excluded.insert(value().lowercased())
         case "--retry": o.retry = true
         case "--limit": o.limit = Int(value()) ?? Int.max
@@ -57,6 +63,10 @@ func parse() -> Options {
             o.folders.append(URL(fileURLWithPath: a).standardizedFileURL.path)
         }
     }
+    #if !arch(arm64)
+    if o.transcribe || o.align { print("Word sync and speech recognition need Apple silicon; use --no-align without --transcribe here."); exit(2) }
+    #endif
+    if o.transcribe, !o.align { print("--transcribe needs word sync; drop --no-align."); exit(2) }
     if o.excluded.isEmpty { o.excluded = ["ost"] }
     return o
 }
@@ -145,6 +155,52 @@ Task.detached {
     var aligner: Aligner?
     var worked = 0
 
+    /// Runs `work` on the worker, once more on a fresh one when it ran out of memory.
+    func withAligner(_ work: (Aligner) throws -> Lyrics) throws -> Lyrics {
+        if aligner == nil {
+            line("Starting the aligner (the first run downloads its models: about 1.5 GB, and 1.6 GB more for --transcribe)…")
+            aligner = try Aligner(background: !o.fast, transcribes: o.transcribe)
+        }
+        let out: Lyrics
+        do {
+            out = try work(aligner!)
+        } catch let f as Aligner.Failure where f.retryable {
+            aligner = try Aligner(background: !o.fast, transcribes: o.transcribe)
+            out = try work(aligner!)
+        }
+        if aligner!.handled >= 40 { aligner = nil }
+        return out
+    }
+
+    func waitForPower() async {
+        while !o.battery, onBattery() {
+            line("On battery; waiting for the charger (or rerun with --battery).")
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+        }
+    }
+
+    func transcribe(_ t: TrackMetadata, _ name: String) async -> Lyrics? {
+        if !o.retry, state.failed[t.path] != nil { stats["failed before", default: 0] += 1; return nil }
+        if o.dryRun { line("\(name): would transcribe if nothing is online"); return nil }
+        await waitForPower()
+        let t0 = Date()
+        defer { state.save() }
+        do {
+            let l = try withAligner { try $0.transcribe(t.url, model: o.model) }
+            service.store(l, for: t.url)
+            state.failed[t.path] = nil
+            line(String(format: "%@: transcribed in %.0fs", name, Date().timeIntervalSince(t0)))
+            stats["transcribed", default: 0] += 1
+            return l
+        } catch {
+            if error is Aligner.Failure == false || !(aligner?.running ?? false) { aligner = nil }
+            state.failed[t.path] = error.localizedDescription
+            line("\(name): couldn't transcribe (\(error.localizedDescription))")
+            stats["not transcribed", default: 0] += 1
+            return nil
+        }
+    }
+
     /// The best lyrics this run ends up with for the track.
     func handle(_ n: Int, _ t: TrackMetadata) async -> Lyrics? {
         let url = t.url
@@ -159,13 +215,17 @@ Task.detached {
         if lyrics?.rank == 2 { stats["already word-synced", default: 0] += 1; return lyrics }
 
         if lyrics == nil {
-            guard o.fetch, !service.recentlyMissed(url) else { stats["no lyrics", default: 0] += 1; return nil }
+            guard o.fetch, !service.recentlyMissed(url) else {
+                if o.transcribe { worked += o.retry || state.failed[t.path] == nil ? 1 : 0; return await transcribe(t, name) }
+                stats["no lyrics", default: 0] += 1
+                return nil
+            }
             worked += 1
-            if o.dryRun { line("\(name): would search online"); return nil }
+            if o.dryRun { line("\(name): would search online" + (o.transcribe ? ", then transcribe" : "")); return nil }
             let q = LyricsQuery(url: url, title: t.title ?? t.displayTitle, artist: t.artist ?? t.albumArtist ?? "",
                                 album: t.album, duration: t.duration)
             lyrics = await service.fetchOnline(q, providers: providers)
-            guard let l = lyrics else { line("\(name): nothing online"); stats["no lyrics", default: 0] += 1; return nil }
+            guard let l = lyrics else { line("\(name): nothing online"); if o.transcribe { return await transcribe(t, name) }; stats["no lyrics", default: 0] += 1; return nil }
             if l.rank == 2 { line("\(name): \(l.source), word-synced"); stats["downloaded word-synced", default: 0] += 1; return l }
             line("\(name): \(l.source), \(l.syncLabel)")
             stats["downloaded", default: 0] += 1
@@ -175,25 +235,11 @@ Task.detached {
         if !o.retry, state.failed[t.path] != nil { stats["failed before", default: 0] += 1; return l }
         worked += 1
         if o.dryRun { line("\(name): would word-sync \(l.source) lyrics"); return nil }
-        while !o.battery, onBattery() {
-            line("On battery; waiting for the charger (or rerun with --battery).")
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-        }
+        await waitForPower()
         let t0 = Date()
         defer { state.save() }
         do {
-            if aligner == nil {
-                line("Starting the aligner (the first run downloads about 1.5 GB of models)…")
-                aligner = try Aligner(background: !o.fast)
-            }
-            let synced: Lyrics
-            do {
-                synced = try aligner!.align(l, url: url)
-            } catch let f as Aligner.Failure where f.retryable {
-                aligner = try Aligner(background: !o.fast)
-                synced = try aligner!.align(l, url: url)
-            }
-            if aligner!.handled >= 40 { aligner = nil }
+            let synced = try withAligner { try $0.align(l, url: url) }
             service.store(synced, for: url)
             state.failed[t.path] = nil
             line(String(format: "%@: word-synced in %.0fs", name, Date().timeIntervalSince(t0)))

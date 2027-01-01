@@ -16,7 +16,8 @@ final class Aligner {
         let audio: String
         let start: Double
         let end: Double?
-        let lines: [Line]
+        var lines: [Line]? = nil
+        var transcribe: String? = nil
     }
 
     private struct Reply: Decodable {
@@ -25,10 +26,17 @@ final class Aligner {
         let reason: String?
         let restart: Bool?
         let lines: [[Word]?]?
+        let text: [String]?
     }
 
     static let suffix = " + auto-sync"
-    static let directory = URL(fileURLWithPath: #filePath)
+    static let transcribed = "Speech recognition"
+    /// Next to the program when it was packaged without its sources.
+    static let directory: URL = {
+        let packaged = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("aligner")
+        return packaged.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } ?? sources
+    }()
+    private static let sources = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("aligner")
 
@@ -37,8 +45,8 @@ final class Aligner {
     private let output = Pipe()
     private var buffer = Data()
 
-    init(background: Bool) throws {
-        var args = ["uv", "run", "--quiet", "--project", Self.directory.path, "python", Self.directory.appendingPathComponent("align.py").path]
+    init(background: Bool, transcribes: Bool = false) throws {
+        var args = ["uv", "run", "--quiet", "--project", Self.directory.path] + (transcribes ? ["--extra", "transcribe"] : []) + ["python", Self.directory.appendingPathComponent("align.py").path]
         // Utility clamp: yields to anything interactive but may still use the performance cores.
         if background { args = ["/usr/sbin/taskpolicy", "-c", "utility"] + args }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -57,20 +65,38 @@ final class Aligner {
 
     /// Same lyrics with words timed. Lines keep their own time when they had one.
     func align(_ lyrics: Lyrics, url: URL) throws -> Lyrics {
-        var audio = url.path, start = 0.0, end: Double?
-        if CueTrackRef.isCue(url), let (_, t) = CueTrackRef.resolve(url) {
-            audio = t.file.path
-            start = t.start
-            end = t.end
-        }
+        var req = request(url)
         // Lines show at `time + offset` of the audio.
-        let req = Request(audio: audio, start: start, end: end,
-                          lines: lyrics.lines.map { .init(text: $0.text, time: $0.time.map { $0 + lyrics.offset }) })
+        req.lines = lyrics.lines.map { .init(text: $0.text, time: $0.time.map { $0 + lyrics.offset }) }
+        return try timed(lyrics, by: ask(req))
+    }
+
+    /// Lyrics written down from the vocals.
+    func transcribe(_ url: URL, model: String) throws -> Lyrics {
+        var req = request(url)
+        req.transcribe = model
+        let reply = try ask(req)
+        guard reply.ok, let text = reply.text else {
+            throw Failure(reason: reply.reason ?? "no answer from the aligner", retryable: reply.restart == true)
+        }
+        return try timed(Lyrics(source: Self.transcribed, lines: text.map { LyricLine(time: nil, text: $0) }), by: reply)
+    }
+
+    private func request(_ url: URL) -> Request {
+        if CueTrackRef.isCue(url), let (_, t) = CueTrackRef.resolve(url) { return Request(audio: t.file.path, start: t.start, end: t.end) }
+        return Request(audio: url.path, start: 0, end: nil)
+    }
+
+    private func ask(_ req: Request) throws -> Reply {
         var data = try JSONEncoder().encode(req)
         data.append(0x0A)
         try input.fileHandleForWriting.write(contentsOf: data)
         let reply = try JSONDecoder().decode(Reply.self, from: readLine())
         handled += 1
+        return reply
+    }
+
+    private func timed(_ lyrics: Lyrics, by reply: Reply) throws -> Lyrics {
         guard reply.ok, let timed = reply.lines, timed.count == lyrics.lines.count else {
             throw Failure(reason: reply.reason ?? "no answer from the aligner", retryable: reply.restart == true)
         }

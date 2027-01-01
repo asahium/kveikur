@@ -20,6 +20,13 @@ public struct LyricLine: Hashable, Codable, Sendable {
     /// Word-level timing when the source has it.
     public var words: [LyricWord]? = nil
 
+    public init(time: TimeInterval?, text: String, end: TimeInterval? = nil, words: [LyricWord]? = nil) {
+        self.time = time
+        self.text = text
+        self.end = end
+        self.words = words
+    }
+
     /// How far each word has been sung at `t` (already offset-corrected), 0...1.
     public func wordFill(at t: TimeInterval) -> [Double] {
         guard let words, !words.isEmpty else { return [] }

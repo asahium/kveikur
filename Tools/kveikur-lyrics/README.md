@@ -23,6 +23,10 @@ Checked against ten human word-synced LRCLIB tracks (English, Korean, Japanese, 
 | stable-ts forced alignment with Whisper turbo | 70–200 ms, some tracks off by tens of seconds | 20–140 s |
 | Demucs + MMS, line windows | 30–100 ms, no failures | ~25 s |
 
+## Tracks without lyrics anywhere
+
+`--transcribe` writes the lyrics down with Whisper (large-v3-turbo through MLX, 1.6 GB, Apple silicon only) when nothing is found online. Whisper listens to the separated vocals, not the mix, and the aligner above then times the words. Text it can't find in the vocals is dropped, which also catches what Whisper makes up over instrumentals. The result is marked `Speech recognition` and will contain misheard words; lyrics found online always come first. `--model` takes another MLX Whisper repo. Not tried on real recordings yet.
+
 ## Behaviour
 
 - Runs at nice 10 with the worker clamped to the utility QoS class, one track at a time, and waits while the Mac is on battery. `--fast` and `--battery` turn that off. (The Darwin background band was tried and made alignment about five times slower.)

@@ -18,4 +18,7 @@ cd Tools/<name> && swift build -c release && .build/release/<name> --help
 | Tool | What it does |
 | --- | --- |
 | [kveikur-bench](kveikur-bench) | Core benchmarks with budgets, and CPU / wake-up / energy measurements of the running app. |
-| [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment). |
+| [kveikur-library](kveikur-library) | After copying music into iCloud Drive: shares the index, lyrics, history, likes and playlists with the other devices, and checks the copy. |
+| [kveikur-lyrics](kveikur-lyrics) | Finds lyrics for the whole library and word-syncs them on-device (Demucs + MMS forced alignment); `--transcribe` writes down the ones nobody has (Whisper). |
+
+`./package.sh` builds `kveikur-library` and `kveikur-lyrics` into `build/kveikur-tools.zip` for a Mac without Xcode or a checkout.

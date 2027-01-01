@@ -301,6 +301,11 @@ final class ScannerTests: XCTestCase {
         XCTAssertFalse(mac.publish(macStore), "nothing changed")
         let macShared = LyricsService(shared: mac, cacheDir: tmp.appendingPathComponent("mac-lyrics"))
         macShared.publishCache(of: [macTrack, other, outside.url])
+        // Lyrics cached before the music moved here.
+        let before = URL(fileURLWithPath: "/old/02.mp3")
+        macLyrics.store(LyricsFormat.parse("[00:01.00]Moved", source: "LRCLIB"), for: before)
+        XCTAssertEqual(macShared.publishCache(of: [other], cachedAs: { _ in before }), 1)
+        XCTAssertEqual(macShared.publishCache(of: [other], cachedAs: { _ in before }, updating: true), 0, "nothing newer")
 
         try fm.createDirectory(at: phoneMusic.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.copyItem(at: macMusic, to: phoneMusic)
