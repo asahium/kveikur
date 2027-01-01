@@ -2,7 +2,7 @@ import AppKit
 import KveikurCore
 import SwiftUI
 
-/// Rename, Move to Trash and Edit Tags. Reachable only from the context menu, never from keys.
+/// Rename, Move to Trash, Edit Tags and iCloud downloads. Reachable only from the context menu, never from keys.
 @MainActor
 final class FileActions {
     private let app: AppModel
@@ -10,6 +10,12 @@ final class FileActions {
     private let inspector: InspectorModel
     weak var window: NSWindow?
     private var sheet: NSWindow?
+    /// Requested downloads that have not arrived.
+    private var downloading: Set<URL> = []
+    private var downloadingTotal = 0
+    private var checkingDownloads = false
+    private(set) var status = "" { didSet { if status != oldValue { onStatus?() } } }
+    var onStatus: (() -> Void)?
 
     init(app: AppModel, browser: BrowserModel, inspector: InspectorModel) {
         self.app = app
@@ -106,6 +112,105 @@ final class FileActions {
                                                    : "\(r.failed.count) items couldn't be moved to the Trash", in: window)
         }
         return r.moved
+    }
+
+    // MARK: iCloud
+
+    /// Left free when downloading, so a large folder can't fill the disk.
+    private static let diskReserve: Int64 = 5_000_000_000
+
+    /// Which of the download items make sense for `entries`. Folders and lists may need both: telling takes a walk.
+    func cloudActions(for entries: [Entry]) -> (download: Bool, evict: Bool) {
+        var out = (download: false, evict: false)
+        for e in entries {
+            switch e.kind {
+            case .track:
+                guard let u = e.url, CloudFile.isInCloud(u) else { continue }
+                if CloudFile.isDownloaded(u) { out.evict = true } else { out.download = true }
+            case .folder, .root:
+                if let u = e.url, CloudFile.isInCloud(u) { return (true, true) }
+            case .playlist, .smart:
+                if app.roots.contains(where: CloudFile.isInCloud) { return (true, true) }
+            case .playlistsRoot:
+                continue
+            }
+            if out.download, out.evict { break }
+        }
+        return out
+    }
+
+    func download(_ entries: [Entry]) {
+        Task {
+            let tracks = await browser.tracks(for: entries)
+            let (files, bytes) = await Task.detached(priority: .userInitiated) { CloudFile.missing(tracks) }.value
+            guard let first = files.first else { return flash("Already downloaded") }
+            let free = (try? first.deletingLastPathComponent().resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage
+            if let free, bytes > free - Self.diskReserve {
+                warn("Not enough space to download \(files.count) tracks",
+                     "They take \(Format.bytes(bytes)) and this disk has \(Format.bytes(free)) available. Remove other downloads first or select fewer folders.")
+                return
+            }
+            browser.clearMarks()
+            let (started, error) = await Task.detached(priority: .userInitiated) { CloudFile.download(files) }.value
+            if downloading.isEmpty { downloadingTotal = 0 }
+            downloadingTotal += Set(started).subtracting(downloading).count
+            downloading.formUnion(started)
+            checkDownloads()
+            if let error { show(error, title: "\(files.count - started.count) tracks couldn't be downloaded") }
+        }
+    }
+
+    /// Updates the progress after file events; the save tick asks too, for files outside the library folders.
+    func checkDownloads() {
+        guard !downloading.isEmpty, !checkingDownloads else { return }
+        checkingDownloads = true
+        let files = downloading
+        Task {
+            let arrived = await Task.detached(priority: .utility) { files.filter(CloudFile.isDownloaded) }.value
+            checkingDownloads = false
+            downloading.subtract(arrived)
+            if downloading.isEmpty {
+                flash("Downloaded \(downloadingTotal) track\(downloadingTotal == 1 ? "" : "s")")
+            } else {
+                status = "downloading \(downloadingTotal - downloading.count)/\(downloadingTotal)"
+            }
+        }
+    }
+
+    func evict(_ entries: [Entry]) {
+        let p = app.player
+        let inUse = [p.index, p.index.map { $0 + 1 }].compactMap { $0 }.filter(p.queue.indices.contains).map { p.queue[$0] }
+        Task {
+            let tracks = await browser.tracks(for: entries)
+            let r = await Task.detached(priority: .userInitiated) { CloudFile.evict(tracks, inUse: inUse) }.value
+            browser.clearMarks()
+            // A file that is gone again will not arrive.
+            downloading.subtract(tracks.map(CueTrackRef.audioFile))
+            flash(r.removed == 0 ? "No downloads removed" : "Removed \(r.removed) download\(r.removed == 1 ? "" : "s"), \(Format.bytes(r.bytes)) freed")
+            var kept: [String] = []
+            if r.notUploaded > 0 { kept.append("\(r.notUploaded) not uploaded to iCloud yet, so this Mac has the only copy.") }
+            if r.inUse > 0 { kept.append("\(r.inUse) playing now or next.") }
+            if let e = r.error { kept.append("\(r.failed) refused by iCloud: \(e.localizedDescription)") }
+            if r.notUploaded > 0 || r.failed > 0 {
+                warn("\(r.notUploaded + r.inUse + r.failed) tracks were kept on this Mac", kept.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private func flash(_ text: String) {
+        status = text
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            if status == text { status = "" }
+        }
+    }
+
+    private func warn(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        if let window { a.beginSheetModal(for: window) { _ in } } else { a.runModal() }
     }
 
     // MARK: Tags

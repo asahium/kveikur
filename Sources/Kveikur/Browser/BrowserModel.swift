@@ -26,6 +26,8 @@ struct Entry: Hashable {
     let name: String
     var mtime: Double = 0
     var size: Int64 = 0
+    /// Only in iCloud; set in folder listings.
+    var inCloud = false
     /// Position inside a playlist; playlists may contain the same file twice.
     var playlistIndex: Int?
 
@@ -100,6 +102,8 @@ final class BrowserModel {
     private var loadGeneration = 0
     private var previewGeneration = 0
     private var metaTasks: [Task<Void, Never>] = []
+    private var folderDownloads: [String: (total: Int, downloaded: Int)] = [:]
+    private var downloadTasks: [Task<Void, Never>] = []
     private var metaFlushScheduled = false
     private var lastMetaFlush: ContinuousClock.Instant?
     /// Indices into `entries` matching `filter`; a longer query only needs to look at these.
@@ -158,7 +162,8 @@ final class BrowserModel {
         let base = sheet.url.deletingPathExtension().lastPathComponent
         return CueFolders.trackURLs(sheet).map { u in
             let stamp = MetadataReader.cueStamp(u)
-            return Entry(kind: .track, url: u, name: "\(base) \(u.lastPathComponent)", mtime: stamp?.mtime ?? 0, size: stamp?.size ?? 0)
+            return Entry(kind: .track, url: u, name: "\(base) \(u.lastPathComponent)", mtime: stamp?.mtime ?? 0, size: stamp?.size ?? 0,
+                         inCloud: !CloudFile.isDownloaded(u))
         }
     }
 
@@ -183,7 +188,7 @@ final class BrowserModel {
             } else if AudioFiles.isAudio(item) {
                 files.append(Entry(kind: .track, url: item, name: item.lastPathComponent,
                                    mtime: v?.contentModificationDate?.timeIntervalSince1970 ?? 0,
-                                   size: Int64(v?.fileSize ?? 0)))
+                                   size: Int64(v?.fileSize ?? 0), inCloud: !CloudFile.isDownloaded(item)))
             } else if AudioFiles.isPlaylist(item) {
                 files.append(Entry(kind: .playlist, url: item, name: item.lastPathComponent))
             }
@@ -295,6 +300,7 @@ final class BrowserModel {
         entries = list
         recomputeVisible(keeping: id)
         loadMetadata(for: list)
+        countDownloads()
         onChange?(.all)
         updatePreview()
     }
@@ -473,6 +479,40 @@ final class BrowserModel {
             return title
         }
         return (e.name as NSString).deletingPathExtension
+    }
+
+    // MARK: Downloads
+
+    /// Tracks in an iCloud folder and how many are on this Mac; nil for other folders and until they are counted.
+    func downloads(_ e: Entry) -> (total: Int, downloaded: Int)? {
+        guard e.kind == .folder || e.kind == .root, let u = e.url else { return nil }
+        return folderDownloads[u.path]
+    }
+
+    /// Counts the folders of the current listing, or only those that contain one of the changed `paths`.
+    private func countDownloads(touching paths: [String]? = nil) {
+        if paths == nil {
+            downloadTasks.forEach { $0.cancel() }
+            downloadTasks = []
+        }
+        let folders = entries.compactMap { e -> URL? in
+            guard e.kind == .folder || e.kind == .root, let u = e.url, !CueFolders.isSheet(u) else { return nil }
+            guard let paths else { return u }
+            return paths.contains { $0 == u.path || $0.hasPrefix(u.path + "/") } ? u : nil
+        }
+        guard !folders.isEmpty else { return }
+        downloadTasks.append(Task.detached(priority: .utility) { [weak self] in
+            for u in folders where CloudFile.isInCloud(u) {
+                guard let n = CloudFile.count(in: u), !Task.isCancelled else { return }
+                await self?.counted(u, n)
+            }
+        })
+    }
+
+    private func counted(_ folder: URL, _ n: (total: Int, downloaded: Int)) {
+        if let old = folderDownloads[folder.path], old == n { return }
+        folderDownloads[folder.path] = n
+        metadataArrived()
     }
 
     // MARK: Filter and find
@@ -655,6 +695,7 @@ final class BrowserModel {
         for loc in cache.keys where set.contains(loc.id) { cache[loc] = nil }
         if set.contains(location.id) { reload() }
         if case .playlist = location { reload() }
+        countDownloads(touching: paths)
     }
 
     /// After the app itself renamed or trashed items (FSEvents ignores our own changes).

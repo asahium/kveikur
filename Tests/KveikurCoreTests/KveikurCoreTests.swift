@@ -257,6 +257,25 @@ final class ScannerTests: XCTestCase {
         XCTAssertNotNil(store.track(path: second))
     }
 
+    func testRemovingDownloadsNeverTouchesFilesOutsideICloud() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("evict-\(UUID())", isDirectory: true).standardizedFileURL
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root.appendingPathComponent("Album"), withIntermediateDirectories: true)
+        let files = ["Album/01.mp3", "Album/02.flac"].map { root.appendingPathComponent($0) }
+        for f in files { try Data([1, 2, 3]).write(to: f) }
+        try Data().write(to: root.appendingPathComponent("Album/cover.jpg"))
+
+        let r = CloudFile.evict(files)
+        XCTAssertEqual(r.removed + r.failed + r.notUploaded, 0)
+        for f in files { XCTAssertEqual(try Data(contentsOf: f), Data([1, 2, 3])) }
+        XCTAssertFalse(CloudFile.isInCloud(root))
+        XCTAssertTrue(CloudFile.missing(files).files.isEmpty)
+        let n = try XCTUnwrap(CloudFile.count(in: root))
+        XCTAssertEqual(n.total, 2)
+        XCTAssertEqual(n.downloaded, 2)
+    }
+
     /// Two devices see one music folder under different paths; the second has downloaded nothing.
     func testSharedLibraryGivesCloudOnlyFilesTagsAndLyrics() async throws {
         let fm = FileManager.default

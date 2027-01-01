@@ -179,7 +179,16 @@ final class ColumnController: NSObject, NSTableViewDataSource, NSTableViewDelega
         }()
         let e = entries[row]
         let playing = e.kind == .track && e.url?.path == playingPath
-        let symbol = playing ? "speaker.wave.2.fill" : (Self.symbols[e.kind] ?? (e.isContainer ? "gearshape" : "doc"))
+        let downloads = browser?.downloads(e)
+        let symbol = if playing {
+            "speaker.wave.2.fill"
+        } else if e.inCloud {
+            "icloud.and.arrow.down"
+        } else if e.kind == .folder, let d = downloads, d.total > 0, d.downloaded == 0 {
+            "folder"
+        } else {
+            Self.symbols[e.kind] ?? (e.isContainer ? "gearshape" : "doc")
+        }
         cell.icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         cell.name.stringValue = browser?.displayName(e) ?? e.name
         let marked = role == .current && (browser?.isMarked(e, at: row) ?? false)
@@ -198,6 +207,8 @@ final class ColumnController: NSObject, NSTableViewDataSource, NSTableViewDelega
             if m.duration > 0 { parts.append(Format.duration(m.duration)) }
             if let f = m.format { parts.append(f.shortLabel) }
             cell.detail.stringValue = parts.joined(separator: "  ")
+        } else if showDetails, let d = downloads, d.total > 0 {
+            cell.detail.stringValue = "\(d.downloaded)/\(d.total)"
         } else {
             cell.detail.stringValue = ""
         }

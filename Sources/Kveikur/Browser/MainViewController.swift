@@ -486,7 +486,11 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         inspector.$followCursor.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.updatePreview() } }.store(in: &bag)
         inspector.$tab.dropFirst().sink { [weak self] _ in DispatchQueue.main.async { self?.updatePreview() } }.store(in: &bag)
 
-        app.onFilesChanged = { [weak self] paths in self?.browser.clearCache(paths: paths) }
+        app.onFilesChanged = { [weak self] paths in
+            self?.browser.clearCache(paths: paths)
+            self?.fileActions.checkDownloads()
+        }
+        fileActions.onStatus = { [weak self] in self?.updateStatus() }
         app.onLibraryIndexed = { [weak self] in
             self?.browser.loadNewMetadata()
             self?.refreshAllRows()
@@ -516,6 +520,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             MainActor.assumeIsolated {
                 self?.saveState()
                 self?.app.finishSharedLibrary()
+                self?.fileActions.checkDownloads()
             }
         }
     }
@@ -571,6 +576,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         var parts: [String] = []
         if !router.pendingKeys.isEmpty { parts.append(router.pendingKeys) }
         if !app.scanStatus.isEmpty { parts.append(app.scanStatus) }
+        if !fileActions.status.isEmpty { parts.append(fileActions.status) }
         if browser.isVisual { parts.append("VISUAL") }
         if !browser.filter.isEmpty, input != .filter { parts.append("filter: \(browser.filter)") }
         if browser.markCount > 0 { parts.append("\(browser.markCount) selected") }
@@ -850,6 +856,7 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
 
         let targets = browser.targets()
         let modifiable = targets.filter(FileActions.canModify)
+        let cloud = fileActions.cloudActions(for: targets)
         func file(_ title: String, _ action: String, color: NSColor? = nil) {
             let item = NSMenuItem(title: title, action: #selector(fileMenu(_:)), keyEquivalent: "")
             item.target = self
@@ -857,6 +864,9 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
             if let color { item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color]) }
             menu.addItem(item)
         }
+        if cloud.download || cloud.evict { menu.addItem(.separator()) }
+        if cloud.download { file("Download", "download") }
+        if cloud.evict { file("Remove Download", "evict") }
         if targets.contains(where: { $0.kind == .track || $0.kind == .folder || $0.kind == .playlist }) || !modifiable.isEmpty {
             menu.addItem(.separator())
         }
@@ -898,6 +908,8 @@ final class MainViewController: NSViewController, NSTextFieldDelegate, NSSplitVi
         case "tags": fileActions.editTags(targets)
         case "rename": if let e = targets.first { fileActions.rename(e) }
         case "trash": fileActions.trash(targets)
+        case "download": fileActions.download(targets)
+        case "evict": fileActions.evict(targets)
         default: break
         }
     }
